@@ -3,7 +3,7 @@ module github.com/aaronburt/resttomcp
 go 1.26.0
 
 require (
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/time v0.16.0
 	gopkg.in/yaml.v3 v3.0.1
