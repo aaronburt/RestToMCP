@@ -3,7 +3,7 @@ services:
     image: ghcr.io/aaronburt/resttomcp:latest
     container_name: resttomcp
     restart: unless-stopped
-    ports:
+    ports:  # 127.0.0.1 = local only; use "8080:8080" to expose externally
       - "127.0.0.1:8080:8080"
     volumes:
       - ./tools.yaml:/config/tools.yaml:ro

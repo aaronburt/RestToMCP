@@ -26,6 +26,8 @@ docker compose up -d
 
 The [`compose.yaml`](compose.yaml) pulls the published image. Or build it yourself by swapping `image:` for `build: .`.
 
+> **Local only by default.** `compose.yaml` publishes the port as `127.0.0.1:8080:8080`, so only the machine running it can connect. To host it externally, change it to `"8080:8080"` and put HTTPS in front (e.g. a reverse proxy), because the bearer token is otherwise sent in plain text. Always set `bearer_token` when you do.
+
 Clients then send `Authorization: Bearer <token>`. Every push to `main` publishes a new `vMAJOR.MINOR` release; the major comes from the `VERSION` file.
 
 ## Configuration
