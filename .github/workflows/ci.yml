@@ -28,7 +28,7 @@ jobs:
       # Check out the PR head itself, not GitHub's test merge with main, so the
       # tree that was tested is exactly the tree release.yml compares against.
       # (By ref, because checkout@v4 can't fetch a SHA-256 commit id directly.)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/head
       # A later push would make this run test a different commit than the one
@@ -37,7 +37,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: '[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "PR head moved to $(git rev-parse HEAD); a newer run will test it"; exit 1; }'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
