@@ -16,16 +16,9 @@ Agent  ── MCP ──▶  RestToMCP  ── HTTP + your key ──▶  REST A
 
 ## Quick start
 
-```sh
-go build ./cmd/resttomcp
-./resttomcp serve
-```
-
-This writes a starter `tools.yaml` and serves `http://127.0.0.1:8080/mcp`.
-
 Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
 
-For Docker, copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and put `MCP_TOKEN=<long random string>` in `.env`:
+Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and put `MCP_TOKEN=<long random string>` in `.env`:
 
 ```sh
 docker run -d --name resttomcp -p 127.0.0.1:8080:8080 -v "${PWD}/tools.yaml:/config/tools.yaml:ro" --env-file .env ghcr.io/aaronburt/resttomcp:latest
