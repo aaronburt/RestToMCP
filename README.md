@@ -30,6 +30,17 @@ The [`compose.yaml`](compose.yaml) pulls the published image. Or build it yourse
 
 Copy [`.env.example`](.env.example) to `.env` for the token and the logging settings. Clients then send `Authorization: Bearer <token>`. Every push to `main` publishes a new `vMAJOR.MINOR` release; the major comes from the `VERSION` file.
 
+## Verifying a download
+
+Binaries and the image are built by GitHub Actions from this repo and carry signed [build provenance](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Check them with the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify resttomcp-linux-amd64 -R aaronburt/RestToMCP
+gh attestation verify oci://ghcr.io/aaronburt/resttomcp:latest -R aaronburt/RestToMCP
+```
+
+Each release also has a `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`).
+
 ## Configuration
 
 ```yaml
