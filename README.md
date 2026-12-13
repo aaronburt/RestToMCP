@@ -18,11 +18,13 @@ Agent  ── MCP ──▶  RestToMCP  ── HTTP + your key ──▶  REST A
 
 Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
 
-Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and put `MCP_TOKEN=<long random string>` in `.env`:
+Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and put `MCP_TOKEN=<long random string>` in `.env`, then start it:
 
 ```sh
-docker run -d --name resttomcp -p 127.0.0.1:8080:8080 -v "${PWD}/tools.yaml:/config/tools.yaml:ro" --env-file .env ghcr.io/aaronburt/resttomcp:latest
+docker compose up -d
 ```
+
+The [`compose.yaml`](compose.yaml) pulls the published image. Or build it yourself by swapping `image:` for `build: .`.
 
 Clients then send `Authorization: Bearer <token>`. Every push to `main` publishes a new `vMAJOR.MINOR` release; the major comes from the `VERSION` file.
 
