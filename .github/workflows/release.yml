@@ -71,8 +71,27 @@ jobs:
           name: resttomcp-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
 
+  # Fast sanity check of the built linux/amd64 binary: starts it against a fake
+  # upstream and sends real MCP requests (see cmd/resttomcp/smoke_test.go).
+  # Docker and the release both wait for it.
+  smoke:
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: resttomcp-linux-amd64
+          path: smoke-bin
+      - run: |
+          chmod +x smoke-bin/resttomcp-linux-amd64
+          SMOKE_BINARY="$PWD/smoke-bin/resttomcp-linux-amd64" go test -count=1 -run TestSmoke -v ./cmd/resttomcp
+
   docker:
-    needs: version
+    needs: [version, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -99,7 +118,7 @@ jobs:
             ${{ env.IMAGE }}:latest
 
   release:
-    needs: [version, binaries, docker]
+    needs: [version, binaries, smoke, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
