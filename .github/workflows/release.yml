@@ -104,7 +104,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           ext=""; [ "$GOOS" = windows ] && ext=".exe"
-          go build -trimpath -ldflags="-s -w -X main.version=$VERSION" \
+          # Windows .exe files keep their symbols: stripped Go binaries are a
+          # common antivirus false positive.
+          flags="-X main.version=$VERSION"
+          [ "$GOOS" = windows ] || flags="-s -w $flags"
+          go build -trimpath -ldflags="$flags" \
             -o "dist/resttomcp-$GOOS-$GOARCH$ext" ./cmd/resttomcp
       # Signed build provenance: proves this repo's workflow built the file.
       - uses: actions/attest@v4
@@ -206,3 +210,36 @@ jobs:
           gh release create "$VERSION" dist/* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$VERSION" --generate-notes --notes-file notes.md
+
+  # Not blocking: prints which VirusTotal engines flag each binary, in the job
+  # log and run summary. Skipped when the VT_API_KEY secret is unset.
+  vt-report:
+    needs: release
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: resttomcp-*
+          path: dist
+          merge-multiple: true
+      - name: VirusTotal detections
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          [ -n "$VT_API_KEY" ] || { echo "VT_API_KEY not set, skipping"; exit 0; }
+          for f in dist/*; do
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            r=""
+            for i in 1 2 3 4 5 6 7 8; do # wait for the scan to finish
+              r=$(curl -sf -H "x-apikey: $VT_API_KEY" "https://www.virustotal.com/api/v3/files/$sha" || true)
+              sleep 15 # free API limit: 4 requests/minute
+              [ "$(jq '.data.attributes.last_analysis_results | length' <<<"${r:-{\}}" 2>/dev/null)" -gt 0 ] 2>/dev/null && break
+              r=""
+            done
+            if [ -z "$r" ]; then echo "#### $(basename "$f"): no result yet" | tee -a "$GITHUB_STEP_SUMMARY"; continue; fi
+            jq -r --arg n "$(basename "$f")" '.data.attributes |
+              "#### \($n): \(.last_analysis_stats.malicious) malicious, \(.last_analysis_stats.suspicious) suspicious",
+              (.last_analysis_results | to_entries[] | select(.value.category == "malicious" or .value.category == "suspicious") | "- \(.key): \(.value.result)")' \
+              <<<"$r" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
