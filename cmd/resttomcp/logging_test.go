@@ -19,13 +19,14 @@ const logCfg = `
 version: 1
 server:
   agents:
-    alice: { env: TOKEN_ALICE }
+    alice: { env: TOKEN_ALICE, profile: staff }
     bob:   { env: TOKEN_BOB }
 secrets:
   K: { env: TEST_KEY }
 tools:
   - name: weather
     description: w
+    profiles: [default, staff]
     requests_per_minute: 3
     params:
       town: { type: string, required: true }
@@ -165,6 +166,9 @@ func TestRequestLogEndToEnd(t *testing.T) {
 	if lines[5]["msg"] != "auth_rejected" {
 		t.Errorf("last line: %v", lines[5])
 	}
+	if lines[0]["profile"] != "staff" || lines[1]["profile"] != "default" {
+		t.Errorf("profile not logged: %v %v", lines[0]["profile"], lines[1]["profile"])
+	}
 	t.Logf("client field: %v", lines[0]["client"])
 
 	raw := string(mustJSON(lines))
@@ -182,9 +186,9 @@ func TestArgsOffAndTextFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rl.ToolCall("a", "", "weather", json.RawMessage(`{"town":"Leeds"}`), nil, Result{Outcome: "ok", Status: 200}, 0)
+	rl.ToolCall("a", "p", "", "weather", json.RawMessage(`{"town":"Leeds"}`), nil, Result{Outcome: "ok", Status: 200}, 0)
 	out := b.String()
-	if strings.Contains(out, "Leeds") || !strings.Contains(out, "agent=a") || !strings.Contains(out, "outcome=ok") {
+	if strings.Contains(out, "Leeds") || !strings.Contains(out, "agent=a") || !strings.Contains(out, "profile=p") || !strings.Contains(out, "outcome=ok") {
 		t.Fatalf("unexpected: %s", out)
 	}
 }
@@ -204,7 +208,7 @@ func TestLogEnv(t *testing.T) {
 		}
 	}
 	var nilLog *RequestLog // must be safe to call
-	nilLog.ToolCall("", "", "", nil, nil, Result{}, 0)
+	nilLog.ToolCall("", "", "", "", nil, nil, Result{}, 0)
 }
 
 func TestAgentConfigRejects(t *testing.T) {

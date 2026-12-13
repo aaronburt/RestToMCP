@@ -8,6 +8,14 @@ instructions: |
 server:
   name: resttomcp
   listen: 127.0.0.1:8080
+  # Give each agent its own token and a profile (see README, "Profiles").
+  # agents:
+  #   claude-desktop:
+  #     env: TOKEN_CLAUDE_DESKTOP
+  #     profile: full
+  #   cursor:
+  #     env: TOKEN_CURSOR
+  #     profile: readonly
 
 defaults:
   timeout: 10s
@@ -15,9 +23,12 @@ defaults:
   requests_per_minute: 5
   requests_per_hour: 60
 
-
+# Every tool must list the profiles that can use it, or no agent can see it.
+# The bearer_token and any agent without a profile have the profile "default".
 tools:
   - name: weather
+    profiles:
+      - default
     description: >-
       Current weather at a latitude and longitude. Returns temperature_2m (°C),
       wind_speed_10m (km/h), weather_code (WMO code, e.g. 0 clear, 3 overcast,
@@ -37,6 +48,8 @@ tools:
       pick: current
 
   - name: find_place
+    profiles:
+      - default
     description: Find places by name. Returns up to 3 matches with latitude and longitude, usable with the weather tool.
     params:
       name: { type: string, description: "Town or city name, for example Leeds", required: true, min_length: 2, max_length: 64 }
@@ -50,6 +63,8 @@ tools:
       pick: results
 
   - name: exchange_rate
+    profiles:
+      - default
     description: Latest reference exchange rate between two currencies.
     params:
       from: { type: string, description: "ISO 4217 code, for example GBP", required: true, pattern: "^[A-Z]{3}$" }
@@ -59,6 +74,8 @@ tools:
       url: https://api.frankfurter.dev/v2/rate/{{ params.from }}/{{ params.to }}
 
   - name: get_post
+    profiles:
+      - default
     description: Fetch a fake blog post by id, from a test API.
     params:
       id: { type: integer, description: Post id, required: true, min: 1, max: 100 }
@@ -67,6 +84,8 @@ tools:
       url: https://jsonplaceholder.typicode.com/posts/{{ params.id }}
 
   - name: create_post
+    profiles:
+      - default
     description: Create a fake blog post on a test API. Nothing is actually saved.
     requests_per_minute: 5
     requests_per_hour: 50

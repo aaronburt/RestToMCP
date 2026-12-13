@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,8 +26,9 @@ type Runtime struct {
 	Client  *http.Client
 }
 
-// agentToken is a bearer token and the name its holder shows up under in logs.
-type agentToken struct{ name, token string }
+// agentToken is a bearer token, the name its holder shows up under in logs, and
+// the profile that decides which tools the holder can use.
+type agentToken struct{ name, profile, token string }
 
 type Tool struct {
 	Cfg      *ToolCfg
@@ -74,7 +76,7 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		if v == "" {
 			return nil, fmt.Errorf("server.bearer_token is empty")
 		}
-		rt.tokens = append(rt.tokens, agentToken{name: "default", token: v})
+		rt.tokens = append(rt.tokens, agentToken{name: "default", profile: DefaultProfile, token: v})
 	}
 	names := make([]string, 0, len(c.Server.Agents))
 	for name := range c.Server.Agents {
@@ -82,8 +84,8 @@ func NewRuntime(c *Config) (*Runtime, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		src := c.Server.Agents[name]
-		v, err := src.resolve()
+		a := c.Server.Agents[name]
+		v, err := a.resolve()
 		if err != nil {
 			return nil, fmt.Errorf("server.agents.%s: %w", name, err)
 		}
@@ -95,7 +97,7 @@ func NewRuntime(c *Config) (*Runtime, error) {
 				return nil, fmt.Errorf("server.agents.%s: same token as %s; each agent needs its own", name, t.name)
 			}
 		}
-		rt.tokens = append(rt.tokens, agentToken{name: name, token: v})
+		rt.tokens = append(rt.tokens, agentToken{name: name, profile: cmp.Or(a.Profile, DefaultProfile), token: v})
 	}
 	rt.Client = &http.Client{CheckRedirect: nil}
 	for i := range c.Tools {

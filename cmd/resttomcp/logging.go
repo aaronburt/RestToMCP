@@ -71,13 +71,14 @@ func envBool(getenv func(string) string, key string, def bool) (bool, error) {
 }
 
 // ToolCall records one tool call. agent is the label of the bearer token that
-// made it; client is the self-reported MCP client name and version, if any.
-func (rl *RequestLog) ToolCall(agent, client, tool string, rawArgs json.RawMessage, secrets []string, r Result, took time.Duration) {
+// made it and profile the profile it holds; client is the self-reported MCP client name and version, if any.
+func (rl *RequestLog) ToolCall(agent, profile, client, tool string, rawArgs json.RawMessage, secrets []string, r Result, took time.Duration) {
 	if rl == nil {
 		return
 	}
 	attrs := []any{
 		"agent", agent,
+		"profile", profile,
 		"client", client,
 		"tool", tool,
 		"outcome", r.Outcome,
@@ -142,16 +143,23 @@ func truncate(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "") + "…[truncated]"
 }
 
-type agentKey struct{}
+type callerKey struct{}
 
-// WithAgent returns ctx carrying the label of the authenticated agent.
-func WithAgent(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, agentKey{}, name)
+// Caller is the authenticated agent behind a request and its profile.
+type Caller struct{ Agent, Profile string }
+
+// WithCaller returns ctx carrying the authenticated caller.
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
 }
 
-func agentFrom(ctx context.Context) string {
-	s, _ := ctx.Value(agentKey{}).(string)
-	return s
+// callerFrom returns the caller in ctx. A request that needed no token has the
+// default profile and no agent name.
+func callerFrom(ctx context.Context) Caller {
+	if c, ok := ctx.Value(callerKey{}).(Caller); ok {
+		return c
+	}
+	return Caller{Profile: DefaultProfile}
 }
 
 // secretValues lists every value that must never reach the log.
