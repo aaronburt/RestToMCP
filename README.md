@@ -16,7 +16,7 @@ Agent  ── MCP ──▶  RestToMCP  ── HTTP + your key ──▶  REST A
 
 ## Quick start
 
-Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
+Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), each scanned with VirusTotal (links in the release notes), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
 
 Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and copy `.env.example` to `.env` with a long random `MCP_TOKEN`, then start it:
 
