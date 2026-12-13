@@ -16,6 +16,8 @@ secrets:
 
 tools:
   - name: weather
+    profiles:
+      - default
     description: Current weather for a town.
     params:
       town:

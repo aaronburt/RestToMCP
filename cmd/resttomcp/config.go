@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,8 +33,19 @@ type ServerCfg struct {
 	BearerToken *Source `yaml:"bearer_token"`
 	// Agents gives each agent its own bearer token, so the request log can say
 	// which one made a call. The map key is the agent's name.
-	Agents map[string]Source `yaml:"agents"`
+	Agents map[string]AgentCfg `yaml:"agents"`
 }
+
+// AgentCfg is an agent's token plus the profile that decides which tools it
+// can see. An empty profile means DefaultProfile.
+type AgentCfg struct {
+	Source  `yaml:",inline"`
+	Profile string `yaml:"profile"`
+}
+
+// DefaultProfile is the profile of the legacy bearer_token, of agents that name
+// no profile, and of callers when the server needs no token at all.
+const DefaultProfile = "default"
 
 type Defaults struct {
 	Timeout           time.Duration `yaml:"timeout"`
@@ -42,8 +55,11 @@ type Defaults struct {
 }
 
 type ToolCfg struct {
-	Name              string               `yaml:"name"`
-	Description       string               `yaml:"description"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	// Profiles lists who may use the tool. A tool with none is hidden from
+	// every caller, so access is always granted on purpose.
+	Profiles          []string             `yaml:"profiles"`
 	RequestsPerMinute *int                 `yaml:"requests_per_minute"`
 	RequestsPerHour   *int                 `yaml:"requests_per_hour"`
 	Params            map[string]*ParamCfg `yaml:"params"`
@@ -80,6 +96,7 @@ type ResponseCfg struct {
 
 var toolNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var agentNameRe = toolNameRe
+var profileNameRe = toolNameRe
 
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -130,7 +147,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("server.bearer_token: use env or file")
 		}
 	}
-	for name, s := range c.Server.Agents {
+	for name, a := range c.Server.Agents {
+		s := a.Source
 		if !agentNameRe.MatchString(name) {
 			return fmt.Errorf("server.agents: name %q must be 1-64 letters, digits, _ or -", name)
 		}
@@ -139,6 +157,9 @@ func (c *Config) validate() error {
 		}
 		if s.ClientHeader != "" {
 			return fmt.Errorf("server.agents.%s: use env or file", name)
+		}
+		if a.Profile != "" && !profileNameRe.MatchString(a.Profile) {
+			return fmt.Errorf("server.agents.%s: profile %q must be 1-64 letters, digits, _ or -", name, a.Profile)
 		}
 	}
 	if len(c.Tools) == 0 {
@@ -161,6 +182,37 @@ func (c *Config) validate() error {
 	return nil
 }
 
+// Profiles lists every profile a caller can have: "default" plus each one an
+// agent is assigned.
+func (c *Config) Profiles() []string {
+	set := map[string]bool{DefaultProfile: true}
+	for _, a := range c.Server.Agents {
+		if a.Profile != "" {
+			set[a.Profile] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Hidden returns the names of tools that list no profiles. No caller can see or
+// call them.
+func (c *Config) Hidden() []string {
+	var out []string
+	for _, t := range c.Tools {
+		if len(t.Profiles) == 0 {
+			out = append(out, t.Name)
+		}
+	}
+	return out
+}
+
+func (t *ToolCfg) allows(profile string) bool { return slices.Contains(t.Profiles, profile) }
+
 func (s Source) check() error {
 	n := 0
 	for _, v := range []string{s.Env, s.File, s.ClientHeader} {
@@ -177,6 +229,12 @@ func (s Source) check() error {
 func (t *ToolCfg) validate(c *Config) error {
 	if t.Description == "" {
 		return fmt.Errorf("description is required")
+	}
+	known := c.Profiles()
+	for _, p := range t.Profiles {
+		if !slices.Contains(known, p) {
+			return fmt.Errorf("unknown profile %q (profiles in use: %s)", p, strings.Join(known, ", "))
+		}
 	}
 	for _, p := range []*int{t.RequestsPerMinute, t.RequestsPerHour} {
 		if p != nil && *p < 0 {

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -56,12 +57,21 @@ func main() {
 	if rt.Log, err = NewRequestLog(os.Stdout, os.Getenv); err != nil {
 		log.Fatal(err)
 	}
+	warnHidden(cfg)
 	if os.Args[1] == "check" {
 		check(rt)
 		return
 	}
 	if err := serve(rt); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// warnHidden flags tools no profile can use. They are left out of tools/list
+// and cannot be called, which is easy to miss when a config is edited.
+func warnHidden(c *Config) {
+	for _, name := range c.Hidden() {
+		log.Printf("ERROR: tool %q lists no profiles, so no agent can see or call it; add a profiles list (for example %q) to expose it", name, DefaultProfile)
 	}
 }
 
@@ -86,9 +96,13 @@ func check(rt *Runtime) {
 	sort.Strings(names)
 	for _, n := range names {
 		b, _ := json.MarshalIndent(rt.Tools[n].Cfg.inputSchema(), "  ", "  ")
-		fmt.Printf("tool %s\n  %s\n", n, b)
+		profiles := "none (hidden)"
+		if ps := rt.Tools[n].Cfg.Profiles; len(ps) > 0 {
+			profiles = strings.Join(ps, ", ")
+		}
+		fmt.Printf("tool %s (profiles: %s)\n  %s\n", n, profiles, b)
 	}
-	fmt.Printf("ok: %d tool(s)\n", len(names))
+	fmt.Printf("ok: %d tool(s), %d hidden\n", len(names), len(rt.Cfg.Hidden()))
 }
 
 func serve(rt *Runtime) error {

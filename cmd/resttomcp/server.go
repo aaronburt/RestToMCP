@@ -10,10 +10,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func (rt *Runtime) MCPServer() *mcp.Server {
+// MCPServer builds the server one profile sees: only the tools that list the
+// profile are registered, so for anyone else they do not exist, and calling one
+// fails exactly like calling a name that was never defined.
+func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: rt.Cfg.Server.Name, Version: version},
 		&mcp.ServerOptions{Instructions: rt.Cfg.Instructions})
 	for _, t := range rt.Tools {
+		if !t.Cfg.allows(profile) {
+			continue
+		}
 		s.AddTool(&mcp.Tool{
 			Name:        t.Cfg.Name,
 			Description: t.Cfg.Description,
@@ -26,7 +32,8 @@ func (rt *Runtime) MCPServer() *mcp.Server {
 			start := time.Now()
 			r := rt.Call(ctx, t, req.Params.Arguments, header)
 			if rt.Log != nil {
-				rt.Log.ToolCall(agentFrom(ctx), clientName(req.ClientInfo()), t.Cfg.Name,
+				caller := callerFrom(ctx)
+				rt.Log.ToolCall(caller.Agent, caller.Profile, clientName(req.ClientInfo()), t.Cfg.Name,
 					req.Params.Arguments, rt.secretValues(header), r, time.Since(start))
 			}
 			out := &mcp.CallToolResult{
@@ -43,8 +50,11 @@ func (rt *Runtime) MCPServer() *mcp.Server {
 }
 
 func (rt *Runtime) Handler() http.Handler {
-	srv := rt.MCPServer()
-	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+	servers := map[string]*mcp.Server{}
+	for _, p := range rt.Cfg.Profiles() {
+		servers[p] = rt.MCPServer(p)
+	}
+	mcpH := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return servers[callerFrom(r.Context()).Profile] },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 
 	mux := http.NewServeMux()
@@ -59,10 +69,10 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("Authorization"))
-		agent, ok := "", false
+		caller, ok := Caller{}, false
 		for _, t := range rt.tokens { // no early exit, so timing doesn't reveal which matched
 			if subtle.ConstantTimeCompare(got, []byte("Bearer "+t.token)) == 1 {
-				agent, ok = t.name, true
+				caller, ok = Caller{Agent: t.name, Profile: t.profile}, true
 			}
 		}
 		if !ok {
@@ -71,7 +81,7 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithAgent(r.Context(), agent)))
+		next.ServeHTTP(w, r.WithContext(WithCaller(r.Context(), caller)))
 	})
 }
 

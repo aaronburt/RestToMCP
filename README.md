@@ -52,6 +52,8 @@ secrets:
 tools:
   - name: search_orders
     description: Find orders by status.
+    profiles:
+      - default
     params:
       status: { type: string, required: true, enum: [open, shipped] }
     request:
@@ -66,23 +68,51 @@ tools:
 Every tool call is logged to stdout, one JSON line each (`docker compose logs -f`):
 
 ```json
-{"time":"2026-12-13T18:27:27Z","level":"INFO","msg":"tool_call","agent":"cursor","client":"cursor/1.2","tool":"search_orders","outcome":"ok","status":200,"duration_ms":143,"args":{"status":"open"}}
+{"time":"2026-12-13T18:27:27Z","level":"INFO","msg":"tool_call","agent":"cursor","profile":"readonly","client":"cursor/1.2","tool":"search_orders","outcome":"ok","status":200,"duration_ms":143,"args":{"status":"open"}}
 ```
 
 `outcome` is `ok`, `rejected` (bad arguments), `rate_limited`, `upstream_error` (non-2xx, see `status`) or `error`. Requests with a wrong bearer token are logged as `auth_rejected` with the caller's IP, never the token.
 
 Set these in `.env`: `LOG_REQUESTS=false` turns it off, `LOG_FORMAT=text` gives `key=value` lines, `LOG_ARGS=false` leaves the arguments out. Secrets and tokens are never logged; any secret value that shows up in the arguments is replaced with `***`.
 
-To tell agents apart, give each its own token under `server.agents`. The key is the name shown as `agent`, and `bearer_token` keeps working (shown as `default`):
+To tell agents apart, give each its own token under `server.agents`. The key is the name shown as `agent`, and `bearer_token` keeps working (shown as `default`). Each line also shows the agent's `profile` (see [Profiles](#profiles)).
+
+`client` is the name and version the MCP client reports about itself. Not every client sends it, and it can be faked, so rely on `agent`.
+
+## Profiles
+
+Profiles limit which tools an agent can use. Give each agent a token and a profile, then list the profiles that may use each tool:
 
 ```yaml
 server:
+  bearer_token:
+    env: MCP_TOKEN            # profile "default"
   agents:
-    claude-desktop: { env: TOKEN_CLAUDE_DESKTOP }
-    cursor:         { env: TOKEN_CURSOR }
+    claude-desktop:
+      env: TOKEN_CLAUDE_DESKTOP
+      profile: full
+    cursor:
+      env: TOKEN_CURSOR
+      profile: readonly
+    ci-bot:
+      env: TOKEN_CI           # no profile, so "default"
+
+tools:
+  - name: search_orders
+    profiles:
+      - readonly
+      - full
+    # ...
+  - name: create_order
+    profiles:
+      - full                  # cursor and ci-bot never see this tool
+    # ...
 ```
 
-`client` is the name and version the MCP client reports about itself. Not every client sends it, and it can be faked, so rely on `agent`.
+- `tools/list` returns only the tools the caller's profile allows. Calling any other tool fails with the same "unknown tool" error as a name that doesn't exist, so its existence isn't revealed.
+- **A tool with no `profiles` is hidden from everyone.** The server prints an `ERROR` line at startup (and `resttomcp check` does too) naming each one, and carries on without them.
+- A caller with no `profile` (the legacy `bearer_token`, an agent without one, or any caller when no token is set) has the profile `default`, so list `default` to expose a tool to them.
+- The valid profile names are `default` plus every `profile` an agent uses. `check` and `serve` reject a tool that lists any other name, which catches typos.
 
 Run `./resttomcp check` to validate a config. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
 

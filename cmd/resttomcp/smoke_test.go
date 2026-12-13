@@ -26,7 +26,8 @@ import (
 )
 
 const (
-	smokeToken       = "smoke-test-token"
+	smokeToken       = "smoke-test-token"  // legacy bearer_token, profile "default"
+	smokeAdminToken  = "smoke-admin-token" // agent "admin", profile "full"
 	smokeUpstreamKey = "smoke-upstream-secret"
 	smokeNewVersion  = "2026-07-28"
 	smokeOldVersion  = "2025-06-18"
@@ -37,11 +38,18 @@ version: 1
 server:
   name: resttomcp
   bearer_token: { env: SMOKE_MCP_TOKEN }
+  agents:
+    admin:
+      env: SMOKE_ADMIN_TOKEN
+      profile: full
 secrets:
   API_KEY: { env: SMOKE_UPSTREAM_KEY }
 tools:
   - name: get_order
     description: Find an order by status.
+    profiles:
+      - default
+      - full
     params:
       status: { type: string, required: true, enum: [open, shipped] }
     request:
@@ -49,6 +57,18 @@ tools:
       url: @UPSTREAM@/orders
       query: { status: "{{ params.status }}" }
       headers: { X-Api-Key: "{{ secrets.API_KEY }}" }
+  - name: delete_order
+    description: Delete an order. Only the full profile may use it.
+    profiles:
+      - full
+    request:
+      method: DELETE
+      url: @UPSTREAM@/orders/1
+  - name: unassigned
+    description: Lists no profiles, so no agent can see it.
+    request:
+      method: GET
+      url: @UPSTREAM@/unassigned
 `
 
 type smokeServer struct {
@@ -75,7 +95,7 @@ func startSmokeServer(t *testing.T) *smokeServer {
 	t.Cleanup(up.Close)
 
 	cfg := filepath.Join(t.TempDir(), "tools.yaml")
-	if err := os.WriteFile(cfg, []byte(strings.Replace(smokeConfig, "@UPSTREAM@", up.URL, 1)), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte(strings.ReplaceAll(smokeConfig, "@UPSTREAM@", up.URL)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -87,7 +107,7 @@ func startSmokeServer(t *testing.T) *smokeServer {
 
 	var out bytes.Buffer
 	cmd := exec.Command(bin, "serve", "--config", cfg, "--listen", addr)
-	cmd.Env = append(os.Environ(), "SMOKE_MCP_TOKEN="+smokeToken, "SMOKE_UPSTREAM_KEY="+smokeUpstreamKey)
+	cmd.Env = append(os.Environ(), "SMOKE_MCP_TOKEN="+smokeToken, "SMOKE_ADMIN_TOKEN="+smokeAdminToken, "SMOKE_UPSTREAM_KEY="+smokeUpstreamKey)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -287,6 +307,48 @@ func TestSmoke(t *testing.T) {
 				e, _ := resp["error"].(map[string]any)
 				if resp["result"] != nil || e["code"] != float64(-32602) {
 					t.Errorf("want a -32602 error, got %v", resp)
+				}
+			})
+
+			t.Run("profiles", func(t *testing.T) {
+				names := func(token string) []string {
+					st, resp := s.rpc(t, version, token, "tools/list", nil)
+					var out []string
+					for _, tl := range anySlice(smokeResult(t, st, resp)["tools"]) {
+						m, _ := tl.(map[string]any)
+						out = append(out, fmt.Sprint(m["name"]))
+					}
+					return out
+				}
+				if got := fmt.Sprint(names(smokeToken)); got != "[get_order]" {
+					t.Errorf("default profile sees %s, want [get_order]", got)
+				}
+				if got := fmt.Sprint(names(smokeAdminToken)); got != "[get_order delete_order]" && got != "[delete_order get_order]" {
+					t.Errorf("full profile sees %s, want get_order and delete_order (not unassigned)", got)
+				}
+
+				// Hidden tools fail exactly like a tool that does not exist, and never reach the upstream.
+				before := s.upstreamCount()
+				_, missing := callTool(smokeToken, "nope", map[string]any{})
+				for _, hidden := range []string{"delete_order", "unassigned"} {
+					for _, token := range []string{smokeToken, smokeAdminToken} {
+						if token == smokeAdminToken && hidden == "delete_order" {
+							continue // the full profile may call this one
+						}
+						_, resp := callTool(token, hidden, map[string]any{})
+						want, _ := json.Marshal(missing["error"])
+						got, _ := json.Marshal(resp["error"])
+						if resp["result"] != nil || strings.ReplaceAll(string(got), hidden, "nope") != string(want) {
+							t.Errorf("%s as %s: got %s, want the unknown-tool error %s", hidden, token, got, want)
+						}
+					}
+				}
+				if n := len(s.upstreamSince(before)); n != 0 {
+					t.Errorf("hidden tools reached the upstream %d time(s)", n)
+				}
+				st, resp := callTool(smokeAdminToken, "delete_order", map[string]any{})
+				if res := smokeResult(t, st, resp); res["isError"] == true {
+					t.Errorf("full profile could not call delete_order: %v", res)
 				}
 			})
 
