@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json
 version: 1
 
 server:

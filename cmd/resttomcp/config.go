@@ -41,6 +41,10 @@ type ServerCfg struct {
 type AgentCfg struct {
 	Source  `yaml:",inline"`
 	Profile string `yaml:"profile"`
+	// Optional limits on this agent's calls across all tools, on top of each
+	// tool's own limits. 0 or unset means no limit for the agent.
+	RequestsPerMinute int `yaml:"requests_per_minute"`
+	RequestsPerHour   int `yaml:"requests_per_hour"`
 }
 
 // DefaultProfile is the profile of the legacy bearer_token, of agents that name
@@ -60,6 +64,8 @@ type ToolCfg struct {
 	// Profiles lists who may use the tool. A tool with none is hidden from
 	// every caller, so access is always granted on purpose.
 	Profiles          []string             `yaml:"profiles"`
+	Timeout           *time.Duration       `yaml:"timeout"`
+	MaxResponseBytes  *int                 `yaml:"max_response_bytes"`
 	RequestsPerMinute *int                 `yaml:"requests_per_minute"`
 	RequestsPerHour   *int                 `yaml:"requests_per_hour"`
 	Params            map[string]*ParamCfg `yaml:"params"`
@@ -131,6 +137,9 @@ func (c *Config) validate() error {
 	if c.Defaults.MaxResponseBytes == 0 {
 		c.Defaults.MaxResponseBytes = 65536
 	}
+	if c.Defaults.Timeout < 0 || c.Defaults.MaxResponseBytes < 0 {
+		return fmt.Errorf("defaults: timeout and max_response_bytes cannot be negative")
+	}
 	if c.Defaults.RequestsPerMinute < 0 || c.Defaults.RequestsPerHour < 0 {
 		return fmt.Errorf("defaults: rate limits cannot be negative")
 	}
@@ -157,6 +166,9 @@ func (c *Config) validate() error {
 		}
 		if s.ClientHeader != "" {
 			return fmt.Errorf("server.agents.%s: use env or file", name)
+		}
+		if a.RequestsPerMinute < 0 || a.RequestsPerHour < 0 {
+			return fmt.Errorf("server.agents.%s: rate limits cannot be negative", name)
 		}
 		if a.Profile != "" && !profileNameRe.MatchString(a.Profile) {
 			return fmt.Errorf("server.agents.%s: profile %q must be 1-64 letters, digits, _ or -", name, a.Profile)
@@ -235,6 +247,12 @@ func (t *ToolCfg) validate(c *Config) error {
 		if !slices.Contains(known, p) {
 			return fmt.Errorf("unknown profile %q (profiles in use: %s)", p, strings.Join(known, ", "))
 		}
+	}
+	if t.Timeout != nil && *t.Timeout <= 0 {
+		return fmt.Errorf("timeout must be greater than zero")
+	}
+	if t.MaxResponseBytes != nil && *t.MaxResponseBytes <= 0 {
+		return fmt.Errorf("max_response_bytes must be greater than zero")
 	}
 	for _, p := range []*int{t.RequestsPerMinute, t.RequestsPerHour} {
 		if p != nil && *p < 0 {

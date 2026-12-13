@@ -111,8 +111,46 @@ tools:
 
 - `tools/list` returns only the tools the caller's profile allows. Calling any other tool fails with the same "unknown tool" error as a name that doesn't exist, so its existence isn't revealed.
 - **A tool with no `profiles` is hidden from everyone.** The server prints an `ERROR` line at startup (and `resttomcp check` does too) naming each one, and carries on without them.
+- Calls to a tool that exists but isn't allowed for the caller's profile are logged as `tool_denied` (agent, profile, tool). The caller only sees the unknown-tool error.
 - A caller with no `profile` (the legacy `bearer_token`, an agent without one, or any caller when no token is set) has the profile `default`, so list `default` to expose a tool to them.
 - The valid profile names are `default` plus every `profile` an agent uses. `check` and `serve` reject a tool that lists any other name, which catches typos.
+
+## Limits
+
+Each tool call is capped so a slow or huge upstream reply can't tie the server up. Set them under `defaults` and override per tool:
+
+```yaml
+defaults:
+  timeout: 10s                # the whole upstream call, including reading the reply
+  max_response_bytes: 65536   # the rest is dropped and the result says so
+  requests_per_minute: 5
+  requests_per_hour: 60
+
+server:
+  agents:
+    cursor:
+      env: TOKEN_CURSOR
+      profile: readonly
+      requests_per_minute: 10   # this agent's calls across all tools
+
+tools:
+  - name: search_orders
+    timeout: 3s
+    max_response_bytes: 16384
+    # ...
+```
+
+An agent's limits are checked together with the tool's, and a call turned away by either uses up neither, so one noisy agent can't drain a tool's budget for everyone else. Incoming MCP requests are capped at 1 MiB.
+
+## Config schema
+
+[`schema/resttomcp.schema.json`](schema/resttomcp.schema.json) is a JSON Schema listing every option with its description and default. Editors with the YAML language server (VS Code's YAML extension and others) use it for completion and checking when the config starts with:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json
+```
+
+[`examples/full.yaml`](examples/full.yaml) uses every option. Tests keep the schema in step with the code: they validate all examples against it and fail if the config gains a key the schema doesn't list.
 
 Run `./resttomcp check` to validate a config. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
 

@@ -94,6 +94,15 @@ func (rl *RequestLog) ToolCall(agent, profile, client, tool string, rawArgs json
 	rl.l.Info("tool_call", attrs...)
 }
 
+// ToolDenied records a call to a tool that exists but is not allowed for the
+// caller's profile. The caller still sees the plain unknown-tool error.
+func (rl *RequestLog) ToolDenied(agent, profile, tool string) {
+	if rl == nil {
+		return
+	}
+	rl.l.Warn("tool_denied", "agent", agent, "profile", profile, "tool", tool)
+}
+
 // AuthRejected records a request that failed bearer authentication. The
 // presented token is never logged.
 func (rl *RequestLog) AuthRejected(r *http.Request) {

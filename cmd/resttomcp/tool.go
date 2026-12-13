@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,9 +22,11 @@ type Runtime struct {
 	Cfg     *Config
 	Secrets map[string]string
 	tokens  []agentToken // accepted bearer tokens; empty means no auth
-	Log     *RequestLog  // nil when request logging is off
-	Tools   map[string]*Tool
-	Client  *http.Client
+	// agentLimits holds each limited agent's per-minute and per-hour limiters.
+	agentLimits map[string][]*rate.Limiter
+	Log         *RequestLog // nil when request logging is off
+	Tools       map[string]*Tool
+	Client      *http.Client
 }
 
 // agentToken is a bearer token, the name its holder shows up under in logs, and
@@ -57,7 +60,7 @@ func (s Source) resolve() (string, error) {
 }
 
 func NewRuntime(c *Config) (*Runtime, error) {
-	rt := &Runtime{Cfg: c, Secrets: map[string]string{}, Tools: map[string]*Tool{}}
+	rt := &Runtime{Cfg: c, Secrets: map[string]string{}, Tools: map[string]*Tool{}, agentLimits: map[string][]*rate.Limiter{}}
 	for name, s := range c.Secrets {
 		if s.ClientHeader != "" {
 			continue
@@ -98,11 +101,20 @@ func NewRuntime(c *Config) (*Runtime, error) {
 			}
 		}
 		rt.tokens = append(rt.tokens, agentToken{name: name, profile: cmp.Or(a.Profile, DefaultProfile), token: v})
+		if ls := nonNil(limiter(a.RequestsPerMinute, time.Minute), limiter(a.RequestsPerHour, time.Hour)); len(ls) > 0 {
+			rt.agentLimits[name] = ls
+		}
 	}
 	rt.Client = &http.Client{CheckRedirect: nil}
 	for i := range c.Tools {
 		tc := &c.Tools[i]
 		t := &Tool{Cfg: tc, maxBytes: c.Defaults.MaxResponseBytes, timeout: c.Defaults.Timeout}
+		if tc.MaxResponseBytes != nil {
+			t.maxBytes = *tc.MaxResponseBytes
+		}
+		if tc.Timeout != nil {
+			t.timeout = *tc.Timeout
+		}
 		perMin, perHour := c.Defaults.RequestsPerMinute, c.Defaults.RequestsPerHour
 		if tc.RequestsPerMinute != nil {
 			perMin = *tc.RequestsPerMinute
@@ -124,19 +136,32 @@ func limiter(n int, per time.Duration) *rate.Limiter {
 	return rate.NewLimiter(rate.Every(per/time.Duration(n)), n)
 }
 
-func (t *Tool) allow() (bool, time.Duration) {
+func nonNil(ls ...*rate.Limiter) []*rate.Limiter {
+	var out []*rate.Limiter
+	for _, l := range ls {
+		if l != nil {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// allow takes one call from the agent's limits (if it has any) and the tool's
+// limits. If any is exhausted nothing is used up and it says how long to wait.
+func (rt *Runtime) allow(agent string, t *Tool) (bool, time.Duration) {
 	var res []*rate.Reservation
 	var wait time.Duration
-	for _, l := range []*rate.Limiter{t.minute, t.hour} {
-		if l != nil {
-			r := l.Reserve()
-			res = append(res, r)
-			wait = max(wait, r.Delay())
-		}
+	// One timestamp throughout: CancelAt only gives tokens back when it is not
+	// later than the time the reservation was made for.
+	now := time.Now()
+	for _, l := range slices.Concat(rt.agentLimits[agent], nonNil(t.minute, t.hour)) {
+		r := l.ReserveN(now, 1)
+		res = append(res, r)
+		wait = max(wait, r.DelayFrom(now))
 	}
 	if wait > 0 {
 		for _, r := range res {
-			r.Cancel()
+			r.CancelAt(now)
 		}
 		return false, wait
 	}
@@ -176,7 +201,7 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	if err != nil {
 		return reject("rejected", "%v", err)
 	}
-	if ok, wait := t.allow(); !ok {
+	if ok, wait := rt.allow(callerFrom(ctx).Agent, t); !ok {
 		return reject("rate_limited", "rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
 	}
 

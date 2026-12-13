@@ -16,6 +16,7 @@ import (
 func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: rt.Cfg.Server.Name, Version: version},
 		&mcp.ServerOptions{Instructions: rt.Cfg.Instructions})
+	s.AddReceivingMiddleware(rt.logDenied(profile))
 	for _, t := range rt.Tools {
 		if !t.Cfg.allows(profile) {
 			continue
@@ -49,6 +50,25 @@ func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 	return s
 }
 
+// logDenied logs calls to tools this profile cannot use, then lets the call
+// carry on to the server, which answers it as an unknown tool. Only names that
+// exist in the config are logged, so callers can't write arbitrary text to the log.
+func (rt *Runtime) logDenied(profile string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if r, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && r.Params != nil {
+				if t, exists := rt.Tools[r.Params.Name]; exists && !t.Cfg.allows(profile) {
+					rt.Log.ToolDenied(callerFrom(ctx).Agent, profile, t.Cfg.Name)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// maxRequestBytes caps an incoming MCP request body.
+const maxRequestBytes = 1 << 20
+
 func (rt *Runtime) Handler() http.Handler {
 	servers := map[string]*mcp.Server{}
 	for _, p := range rt.Cfg.Profiles() {
@@ -59,7 +79,10 @@ func (rt *Runtime) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
-	mux.Handle("/mcp", rt.auth(mcpH))
+	mux.Handle("/mcp", rt.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+		mcpH.ServeHTTP(w, r)
+	})))
 	return mux
 }
 

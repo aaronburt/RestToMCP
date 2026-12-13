@@ -1,0 +1,437 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json",
+  "title": "RestToMCP config",
+  "description": "Config file (tools.yaml) for RestToMCP, an MCP server that exposes a hand-picked set of REST API calls as tools. Each tool maps MCP arguments to one HTTP request. Every key is optional unless marked required; unknown keys are rejected. Validate a config with `resttomcp check`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "tools"
+  ],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Config format version. Must be 1."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "Text sent to MCP clients at connect time, telling the model how and when to use these tools. Keep it short."
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the server listens and who may connect.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "resttomcp",
+          "description": "Server name reported to MCP clients."
+        },
+        "listen": {
+          "type": "string",
+          "default": "127.0.0.1:8080",
+          "description": "host:port to listen on. Anything other than a loopback address requires bearer_token or agents. The --listen flag overrides this (the Docker image uses 0.0.0.0:8080)."
+        },
+        "bearer_token": {
+          "type": "object",
+          "description": "A single shared bearer token clients must send as `Authorization: Bearer <token>`. Callers using it have the profile `default` and show as agent `default` in logs. Set exactly one of env or file.",
+          "additionalProperties": false,
+          "properties": {
+            "env": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "env"
+              ]
+            },
+            {
+              "required": [
+                "file"
+              ]
+            }
+          ]
+        },
+        "agents": {
+          "type": "object",
+          "description": "One bearer token per agent, so each caller can be told apart in logs, given its own profile (which tools it can see) and its own rate limits. The key is the agent name shown in logs. Can be used with or instead of bearer_token; tokens must all differ.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One agent. Set exactly one of env or file for its token.",
+            "properties": {
+              "env": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                "default": "default",
+                "description": "Profile this agent has. A tool is visible and callable only if its `profiles` list names this profile. Agents without a profile have `default`."
+              },
+              "requests_per_minute": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most calls allowed per minute by this agent across all tools. 0 or unset means no per-minute limit. In memory only; resets on restart."
+              },
+              "requests_per_hour": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most calls allowed per hour by this agent across all tools. 0 or unset means no per-hour limit. In memory only; resets on restart."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "env"
+                ]
+              },
+              {
+                "required": [
+                  "file"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings every tool uses unless it overrides them.",
+      "properties": {
+        "timeout": {
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+          "default": "10s",
+          "examples": [
+            "5s",
+            "30s",
+            "1m"
+          ],
+          "description": "How long to wait for an upstream API to finish, including reading its response. A Go duration such as 10s or 1m. Must be greater than zero."
+        },
+        "max_response_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 65536,
+          "description": "Largest upstream response body read, in bytes. Anything beyond is dropped and the result says it was cut. JSON that was cut is returned as plain text, so `response.pick` is not applied."
+        },
+        "requests_per_minute": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most calls allowed per minute for each tool. 0 or unset means no per-minute limit. In memory only; resets on restart.",
+          "default": 0
+        },
+        "requests_per_hour": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most calls allowed per hour for each tool. 0 or unset means no per-hour limit. In memory only; resets on restart.",
+          "default": 0
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "description": "Named secrets (API keys and so on) that tools can insert into requests with `{{ secrets.NAME }}`. Secret values never appear in tool arguments, results or logs.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "description": "One secret. Set exactly one of env, file or client_header.",
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+          },
+          "client_header": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name of an HTTP header the MCP client sends with each request. Its value is used for this secret, so the key stays with the client instead of the server. Calls fail if the header is missing."
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "env"
+            ]
+          },
+          {
+            "required": [
+              "file"
+            ]
+          },
+          {
+            "required": [
+              "client_header"
+            ]
+          }
+        ]
+      }
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The tools exposed to MCP clients. Only what is listed here can be called.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "description",
+          "request"
+        ],
+        "description": "One tool: a name and description for the model, typed parameters, and the one HTTP request it makes.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "Unique tool name: 1-64 letters, digits, _ or -."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the tool does and returns. This is what the model reads to decide when to call it."
+          },
+          "profiles": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "description": "Profiles allowed to see and call this tool. Each name must be `default` or a profile used by an agent. A caller whose profile is not listed gets the same unknown-tool error as for a name that does not exist. A tool with no profiles (or an empty list) is hidden from everyone, and the server logs an ERROR for it at startup.",
+            "examples": [
+              [
+                "default"
+              ],
+              [
+                "readonly",
+                "full"
+              ]
+            ]
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+            "examples": [
+              "5s",
+              "1m"
+            ],
+            "description": "Overrides defaults.timeout for this tool. Must be greater than zero."
+          },
+          "max_response_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Overrides defaults.max_response_bytes for this tool."
+          },
+          "requests_per_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Most calls allowed per minute to this tool by all callers together; overrides defaults.requests_per_minute. 0 or unset means no per-minute limit. In memory only; resets on restart."
+          },
+          "requests_per_hour": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Most calls allowed per hour to this tool by all callers together; overrides defaults.requests_per_hour. 0 or unset means no per-hour limit. In memory only; resets on restart."
+          },
+          "params": {
+            "type": "object",
+            "description": "Arguments the model must or may supply. Each is validated before anything is sent upstream. Use them in the request as `{{ params.NAME }}`.",
+            "additionalProperties": {
+              "$ref": "#/$defs/param"
+            }
+          },
+          "request": {
+            "$ref": "#/$defs/request"
+          },
+          "response": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "How to shape the upstream response before returning it to the model.",
+            "properties": {
+              "pick": {
+                "type": "string",
+                "minLength": 1,
+                "examples": [
+                  "current",
+                  "data.items"
+                ],
+                "description": "Dot-separated path of a field in the JSON response to return instead of the whole body, for example `data.items`. The call fails if the path is missing."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "description": "One tool parameter.",
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean"
+          ],
+          "description": "Value type. Arguments of the wrong type are rejected."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the parameter is, with an example value. Shown to the model."
+        },
+        "required": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the model must supply it. Optional parameters without a default are left out of the request."
+        },
+        "default": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Value used when the model omits the parameter. Must itself pass the parameter's other rules."
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "Allowed values (strings only)."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Regular expression a string must match, in Go RE2 syntax (linear time, no backtracking). Compiled at startup. Anchor it with ^ and $ to match the whole value. Strings only."
+        },
+        "min_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Shortest allowed string, in characters."
+        },
+        "max_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Longest allowed string, in characters."
+        },
+        "min": {
+          "type": "number",
+          "description": "Smallest allowed number (integer and number types)."
+        },
+        "max": {
+          "type": "number",
+          "description": "Largest allowed number (integer and number types)."
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "url"
+      ],
+      "description": "The HTTP request the tool sends. String values (in url, query, headers and body) can contain `{{ params.NAME }}` and `{{ secrets.NAME }}` placeholders. A query entry or header whose placeholder is an omitted optional parameter is left out.",
+      "properties": {
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "get",
+            "post",
+            "put",
+            "patch",
+            "delete"
+          ],
+          "description": "HTTP method. A GET request cannot have a body."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://[^/{]+",
+          "examples": [
+            "https://api.example.com/v1/orders/{{ params.id }}"
+          ],
+          "description": "Full URL. The scheme and host must be written out, not templated, so a tool can only ever reach the host you chose. Placeholders in the path are URL-escaped. Redirects to another host are not followed."
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Query string parameters, name to value template."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra request headers, name to value template. The usual place for an API key: `Authorization: \"Bearer {{ secrets.API_KEY }}\"`."
+        },
+        "body": {
+          "type": "object",
+          "description": "JSON request body (sent as application/json). String values are templates; other values are sent as written. Not allowed with GET."
+        }
+      },
+      "if": {
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "enum": [
+              "GET",
+              "get"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "body"
+          ]
+        }
+      }
+    }
+  }
+}
