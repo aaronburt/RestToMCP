@@ -106,6 +106,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: resttomcp-*
           path: dist
           merge-multiple: true
       - name: Create release
