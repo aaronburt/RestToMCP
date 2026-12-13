@@ -109,12 +109,27 @@ jobs:
           pattern: resttomcp-*
           path: dist
           merge-multiple: true
+      # Free VirusTotal API: 4 requests/minute, so one upload every 15 seconds.
+      # Skipped (release still publishes) when the VT_API_KEY secret is unset.
+      - name: Scan with VirusTotal
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          : > vt-notes.md
+          [ -n "$VT_API_KEY" ] || { echo "VT_API_KEY not set, skipping scan"; exit 0; }
+          printf '### VirusTotal scans\n\n' >> vt-notes.md
+          for f in dist/*; do
+            curl -sf -H "x-apikey: $VT_API_KEY" -F "file=@$f" https://www.virustotal.com/api/v3/files >/dev/null \
+              || { echo "::warning::VirusTotal upload failed for $f"; sleep 15; continue; }
+            echo "- [$(basename "$f")](https://www.virustotal.com/gui/file/$(sha256sum "$f" | cut -d' ' -f1))" >> vt-notes.md
+            sleep 15
+          done
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          { echo "Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION\`"; echo; cat vt-notes.md; } > notes.md
           gh release create "$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$VERSION" --generate-notes \
-            --notes "Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION\`"
+            --title "$VERSION" --generate-notes --notes-file notes.md
