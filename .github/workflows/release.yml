@@ -13,20 +13,16 @@ concurrency: release
 permissions:
   contents: read
 
+# This repo uses the SHA-256 object format; without this, actions/checkout
+# creates a SHA-1 repo and can't fetch from it.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # actions/checkout can't fetch from SHA-256 repositories (it always
-      # starts a SHA-1 repo), so check out by hand.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -39,20 +35,13 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      # actions/checkout can't fetch from SHA-256 repositories (it always
-      # starts a SHA-1 repo), so check out by hand.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: v
         run: |
           major=$(tr -d '[:space:]' < VERSION)
-          last=$(git ls-remote --tags origin "refs/tags/v${major}.*" | sed "s|.*refs/tags/v${major}\.||" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          last=$(git tag --list "v${major}.*" | sed "s/^v${major}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
           echo "version=v${major}.$(( ${last:--1} + 1 ))" >> "$GITHUB_OUTPUT"
 
   binaries:
@@ -63,16 +52,7 @@ jobs:
         goos: [linux, windows, darwin]
         goarch: [amd64, arm64]
     steps:
-      # actions/checkout can't fetch from SHA-256 repositories (it always
-      # starts a SHA-1 repo), so check out by hand.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -98,16 +78,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      # actions/checkout can't fetch from SHA-256 repositories (it always
-      # starts a SHA-1 repo), so check out by hand.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
+      - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
