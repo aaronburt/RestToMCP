@@ -24,16 +24,44 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
+      # Skip vet and tests when this exact code tree already passed in CI on the
+      # merged PR: same tree hash as the PR's head, and a green ci.yml run on
+      # that head. If main moved on since the PR was tested, the merge result
+      # has a different tree, so everything runs. Any lookup failure means run.
+      - name: Already tested in the PR?
+        id: dup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          skip=false
+          tree=$(git rev-parse "HEAD^{tree}")
+          for head in $(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.base.ref == "main") | .head.sha' || true); do
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha || true)" = "$tree" ] || continue
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&status=success" --jq .total_count || echo 0)
+            if [ "${runs:-0}" -gt 0 ]; then
+              echo "Tree $tree already passed CI on PR head $head; skipping vet and tests." | tee -a "$GITHUB_STEP_SUMMARY"
+              skip=true
+              break
+            fi
+          done
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
-      - run: go vet ./...
-      - run: go test ./...
-      # Fails the whole release if a reachable vulnerability is found in the
-      # code, its dependencies or the Go standard library.
+      - if: steps.dup.outputs.skip != 'true'
+        run: go vet ./...
+      - if: steps.dup.outputs.skip != 'true'
+        run: go test ./...
+      # Always runs, because the vulnerability database changes even when the
+      # code does not. Fails the whole release if a reachable vulnerability is
+      # found in the code, its dependencies or the Go standard library.
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   version:

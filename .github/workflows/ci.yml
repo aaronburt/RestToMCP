@@ -1,0 +1,51 @@
+name: CI
+
+# Checks every pull request. The release workflow looks for a green run of this
+# workflow on the merged PR's head and, when main has the identical code tree,
+# skips its own vet and tests (see release.yml). Keep the job named "test".
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md", LICENSE]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# This repo uses the SHA-256 object format; without this, actions/checkout
+# creates a SHA-1 repo and can't fetch from it.
+env:
+  GIT_DEFAULT_HASH: sha256
+  GO_VERSION: "1.26"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # Check out the PR head itself, not GitHub's test merge with main, so the
+      # tree that was tested is exactly the tree release.yml compares against.
+      # (By ref, because checkout@v4 can't fetch a SHA-256 commit id directly.)
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+      # A later push would make this run test a different commit than the one
+      # it is recorded against, which release.yml relies on.
+      - name: Check out the commit this run is for
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: '[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "PR head moved to $(git rev-parse HEAD); a newer run will test it"; exit 1; }'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - run: go vet ./...
+      - run: go test ./...
+      # The same MCP smoke test the release runs, against a locally built binary.
+      - name: Smoke test
+        run: |
+          go build -o "$RUNNER_TEMP/resttomcp" ./cmd/resttomcp
+          SMOKE_BINARY="$RUNNER_TEMP/resttomcp" go test -count=1 -run TestSmoke -v ./cmd/resttomcp
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
