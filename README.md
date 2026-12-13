@@ -49,3 +49,5 @@ tools:
 Run `./resttomcp check` to validate a config. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
 
 The starter tools call free public APIs. Open-Meteo (`weather`, `find_place`) is for [non-commercial use only](https://open-meteo.com/en/terms).
+
+_Built with Claude; architected and reviewed by a human._
