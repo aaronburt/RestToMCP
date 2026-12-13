@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"slices"
+	"sort"
+	"syscall"
+	"time"
+)
+
+const version = "0.1.0"
+
+//go:embed default_config.yaml
+var defaultConfig []byte
+
+const usage = `usage:
+  resttomcp serve [--config tools.yaml] [--listen addr]
+  resttomcp check [--config tools.yaml]
+
+If the config file does not exist, serve and check write a default one first.`
+
+func main() {
+	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "check"}, os.Args[1]) {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	path := fs.String("config", "tools.yaml", "path to the YAML config")
+	listen := fs.String("listen", "", "listen address, overrides the config")
+	fs.Parse(os.Args[2:])
+
+	if err := ensureConfig(*path); err != nil {
+		log.Fatal(err)
+	}
+	cfg, err := LoadConfig(*path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *listen != "" {
+		cfg.Server.Listen = *listen
+	}
+	rt, err := NewRuntime(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if os.Args[1] == "check" {
+		check(rt)
+		return
+	}
+	if err := serve(rt); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func ensureConfig(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.WriteFile(path, defaultConfig, 0o644); err != nil {
+		return fmt.Errorf("no config at %s and could not create one: %w", path, err)
+	}
+	log.Printf("no config found, wrote a default one to %s (edit it to define your tools)", path)
+	return nil
+}
+
+func check(rt *Runtime) {
+	names := make([]string, 0, len(rt.Tools))
+	for n := range rt.Tools {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		b, _ := json.MarshalIndent(rt.Tools[n].Cfg.inputSchema(), "  ", "  ")
+		fmt.Printf("tool %s\n  %s\n", n, b)
+	}
+	fmt.Printf("ok: %d tool(s)\n", len(names))
+}
+
+func serve(rt *Runtime) error {
+	addr := rt.Cfg.Server.Listen
+	if needsToken(addr) && rt.Bearer == "" {
+		return fmt.Errorf("listening on %s needs server.bearer_token; set one or listen on 127.0.0.1", addr)
+	}
+	srv := &http.Server{Addr: addr, Handler: rt.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shut)
+	}()
+	log.Printf("resttomcp %s serving %d tool(s) at http://%s/mcp", version, len(rt.Tools), addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

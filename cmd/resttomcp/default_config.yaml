@@ -1,0 +1,82 @@
+version: 1
+
+instructions: |
+  These tools call external APIs on your behalf. Use them only when needed,
+  and only for what the user asked. Responses may be trimmed. Tool errors
+  explain what went wrong; if a rate limit is hit, wait before retrying.
+
+server:
+  name: resttomcp
+  listen: 127.0.0.1:8080
+
+defaults:
+  timeout: 10s
+  max_response_bytes: 65536
+  requests_per_minute: 5
+  requests_per_hour: 60
+
+
+tools:
+  - name: weather
+    description: >-
+      Current weather at a latitude and longitude. Returns temperature_2m (°C),
+      wind_speed_10m (km/h), weather_code (WMO code, e.g. 0 clear, 3 overcast,
+      61 rain, 71 snow, 95 thunderstorm), time (ISO 8601, UTC/GMT) and
+      interval (seconds between readings).
+    params:
+      latitude:  { type: number, description: Latitude in degrees, required: true, min: -90,  max: 90 }
+      longitude: { type: number, description: Longitude in degrees, required: true, min: -180, max: 180 }
+    request:
+      method: GET
+      url: https://api.open-meteo.com/v1/forecast
+      query:
+        latitude: "{{ params.latitude }}"
+        longitude: "{{ params.longitude }}"
+        current: temperature_2m,wind_speed_10m,weather_code
+    response:
+      pick: current
+
+  - name: find_place
+    description: Find places by name. Returns up to 3 matches with latitude and longitude, usable with the weather tool.
+    params:
+      name: { type: string, description: "Town or city name, for example Leeds", required: true, min_length: 2, max_length: 64 }
+    request:
+      method: GET
+      url: https://geocoding-api.open-meteo.com/v1/search
+      query:
+        name: "{{ params.name }}"
+        count: "3"
+    response:
+      pick: results
+
+  - name: exchange_rate
+    description: Latest reference exchange rate between two currencies.
+    params:
+      from: { type: string, description: "ISO 4217 code, for example GBP", required: true, pattern: "^[A-Z]{3}$" }
+      to:   { type: string, description: "ISO 4217 code, for example EUR", required: true, pattern: "^[A-Z]{3}$" }
+    request:
+      method: GET
+      url: https://api.frankfurter.dev/v2/rate/{{ params.from }}/{{ params.to }}
+
+  - name: get_post
+    description: Fetch a fake blog post by id, from a test API.
+    params:
+      id: { type: integer, description: Post id, required: true, min: 1, max: 100 }
+    request:
+      method: GET
+      url: https://jsonplaceholder.typicode.com/posts/{{ params.id }}
+
+  - name: create_post
+    description: Create a fake blog post on a test API. Nothing is actually saved.
+    requests_per_minute: 5
+    requests_per_hour: 50
+    params:
+      title: { type: string, description: Post title, required: true, min_length: 1, max_length: 200 }
+      body:  { type: string, description: Post text, required: true, min_length: 1, max_length: 2000 }
+    request:
+      method: POST
+      url: https://jsonplaceholder.typicode.com/posts
+      body:
+        title: "{{ params.title }}"
+        body: "{{ params.body }}"
+        userId: 1
