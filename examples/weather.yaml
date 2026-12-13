@@ -1,0 +1,33 @@
+version: 1
+
+server:
+  name: weather-gateway
+  listen: 127.0.0.1:8080
+  bearer_token: { env: MCP_TOKEN }
+
+defaults:
+  timeout: 10s
+  max_response_bytes: 65536
+  requests_per_minute: 5
+  requests_per_hour: 60
+
+secrets:
+  WEATHER_KEY: { env: WEATHER_API_KEY }
+
+tools:
+  - name: weather
+    description: Current weather for a town.
+    params:
+      town:
+        type: string
+        description: Town name, for example Leeds
+        required: true
+        pattern: "^[A-Za-z .'-]{1,64}$"
+    request:
+      method: GET
+      url: https://example.com/weather/v1/endpoint
+      query:
+        api_key: "{{ secrets.WEATHER_KEY }}"
+        town: "{{ params.town }}"
+    response:
+      pick: current

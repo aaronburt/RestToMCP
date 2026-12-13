@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+type Runtime struct {
+	Cfg     *Config
+	Secrets map[string]string
+	Bearer  string
+	Tools   map[string]*Tool
+	Client  *http.Client
+}
+
+type Tool struct {
+	Cfg      *ToolCfg
+	maxBytes int
+	timeout  time.Duration
+	minute   *rate.Limiter
+	hour     *rate.Limiter
+}
+
+func (s Source) resolve() (string, error) {
+	switch {
+	case s.Env != "":
+		v := os.Getenv(s.Env)
+		if v == "" {
+			return "", fmt.Errorf("environment variable %s is not set", s.Env)
+		}
+		return v, nil
+	case s.File != "":
+		b, err := os.ReadFile(s.File)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return "", nil
+}
+
+func NewRuntime(c *Config) (*Runtime, error) {
+	rt := &Runtime{Cfg: c, Secrets: map[string]string{}, Tools: map[string]*Tool{}}
+	for name, s := range c.Secrets {
+		if s.ClientHeader != "" {
+			continue
+		}
+		v, err := s.resolve()
+		if err != nil {
+			return nil, fmt.Errorf("secret %s: %w", name, err)
+		}
+		rt.Secrets[name] = v
+	}
+	if c.Server.BearerToken != nil {
+		v, err := c.Server.BearerToken.resolve()
+		if err != nil {
+			return nil, fmt.Errorf("server.bearer_token: %w", err)
+		}
+		rt.Bearer = v
+	}
+	rt.Client = &http.Client{CheckRedirect: nil}
+	for i := range c.Tools {
+		tc := &c.Tools[i]
+		t := &Tool{Cfg: tc, maxBytes: c.Defaults.MaxResponseBytes, timeout: c.Defaults.Timeout}
+		perMin, perHour := c.Defaults.RequestsPerMinute, c.Defaults.RequestsPerHour
+		if tc.RequestsPerMinute != nil {
+			perMin = *tc.RequestsPerMinute
+		}
+		if tc.RequestsPerHour != nil {
+			perHour = *tc.RequestsPerHour
+		}
+		t.minute = limiter(perMin, time.Minute)
+		t.hour = limiter(perHour, time.Hour)
+		rt.Tools[tc.Name] = t
+	}
+	return rt, nil
+}
+
+func limiter(n int, per time.Duration) *rate.Limiter {
+	if n <= 0 {
+		return nil
+	}
+	return rate.NewLimiter(rate.Every(per/time.Duration(n)), n)
+}
+
+func (t *Tool) allow() (bool, time.Duration) {
+	var res []*rate.Reservation
+	var wait time.Duration
+	for _, l := range []*rate.Limiter{t.minute, t.hour} {
+		if l != nil {
+			r := l.Reserve()
+			res = append(res, r)
+			wait = max(wait, r.Delay())
+		}
+	}
+	if wait > 0 {
+		for _, r := range res {
+			r.Cancel()
+		}
+		return false, wait
+	}
+	return true, 0
+}
+
+type Result struct {
+	Text       string
+	Structured map[string]any
+	IsError    bool
+}
+
+func fail(format string, a ...any) Result {
+	return Result{Text: fmt.Sprintf(format, a...), IsError: true}
+}
+
+func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, header http.Header) Result {
+	args := map[string]any{}
+	if len(bytes.TrimSpace(rawArgs)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(rawArgs))
+		dec.UseNumber()
+		if err := dec.Decode(&args); err != nil {
+			return fail("arguments must be a JSON object")
+		}
+	}
+	params, err := t.Cfg.validateArgs(args)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if ok, wait := t.allow(); !ok {
+		return fail("rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
+	}
+
+	vals := &Values{Params: params, Secrets: map[string]string{}}
+	for k, v := range rt.Secrets {
+		vals.Secrets[k] = v
+	}
+	for name, s := range rt.Cfg.Secrets {
+		if s.ClientHeader == "" {
+			continue
+		}
+		v := header.Get(s.ClientHeader)
+		if v == "" {
+			return fail("missing required header %s from the MCP client", s.ClientHeader)
+		}
+		vals.Secrets[name] = v
+	}
+	mask := func(s string) string {
+		for _, v := range vals.Secrets {
+			if v != "" {
+				s = strings.ReplaceAll(s, v, "***")
+			}
+		}
+		return s
+	}
+
+	req, err := t.buildRequest(ctx, vals)
+	if err != nil {
+		return fail("%s", mask(err.Error()))
+	}
+	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	defer cancel()
+	req = req.WithContext(ctx)
+
+	host := req.URL.Host
+	client := *rt.Client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Host != host || len(via) > 5 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fail("upstream request timed out after %s", t.timeout)
+		}
+		return fail("upstream request failed: %s", mask(errReason(err)))
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(t.maxBytes)+1))
+	if err != nil {
+		return fail("reading upstream response failed: %s", mask(errReason(err)))
+	}
+	truncated := len(body) > t.maxBytes
+	if truncated {
+		body = body[:t.maxBytes]
+	}
+	text := mask(string(body))
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if len(text) > 2048 {
+			text = text[:2048]
+		}
+		return fail("upstream returned HTTP %d: %s", resp.StatusCode, text)
+	}
+	ct := resp.Header.Get("Content-Type")
+	isJSON := strings.Contains(ct, "json")
+	if !isJSON && !strings.HasPrefix(ct, "text/") && ct != "" {
+		return fail("upstream returned unsupported content type %q", ct)
+	}
+
+	res := Result{Text: text}
+	if isJSON && !truncated {
+		var data any
+		if json.Unmarshal(body, &data) == nil {
+			if p := t.Cfg.Response.Pick; p != "" {
+				picked, ok := pick(data, p)
+				if !ok {
+					return fail("response has no field %q", p)
+				}
+				data = picked
+			}
+			out, _ := json.Marshal(data)
+			res.Text = mask(string(out))
+			var m map[string]any
+			if json.Unmarshal([]byte(res.Text), &m) == nil {
+				res.Structured = m
+			}
+		}
+	}
+	if truncated {
+		res.Text += fmt.Sprintf("\n[response cut at %d bytes]", t.maxBytes)
+	}
+	return res
+}
+
+func errReason(err error) string {
+	if ue, ok := err.(*url.Error); ok {
+		return ue.Err.Error()
+	}
+	return err.Error()
+}
+
+func pick(data any, path string) (any, bool) {
+	for _, key := range strings.Split(path, ".") {
+		m, ok := data.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if data, ok = m[key]; !ok {
+			return nil, false
+		}
+	}
+	return data, true
+}
+
+func (t *Tool) buildRequest(ctx context.Context, v *Values) (*http.Request, error) {
+	r := t.Cfg.Request
+	u, _ := v.render(r.URL, url.PathEscape)
+	pu, err := url.Parse(u)
+	if err != nil {
+		return nil, fmt.Errorf("bad request url")
+	}
+	q := pu.Query()
+	for k, tpl := range r.Query {
+		if val, ok := v.render(tpl, nil); ok {
+			q.Set(k, val)
+		}
+	}
+	pu.RawQuery = q.Encode()
+
+	var body io.Reader
+	if len(r.Body) > 0 {
+		b, _ := v.renderBody(r.Body)
+		data, err := json.Marshal(b)
+		if err != nil {
+			return nil, fmt.Errorf("bad request body")
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, r.Method, pu.String(), body)
+	if err != nil {
+		return nil, fmt.Errorf("bad request")
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json, text/plain")
+	for k, tpl := range r.Headers {
+		if val, ok := v.render(tpl, nil); ok {
+			req.Header.Set(k, val)
+		}
+	}
+	return req, nil
+}
