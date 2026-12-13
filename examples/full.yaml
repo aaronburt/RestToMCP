@@ -1,0 +1,111 @@
+# Every option RestToMCP understands, in one file. Copy what you need.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json
+version: 1
+
+instructions: |
+  These tools call the Example Orders API. Use them only for what the user asked.
+
+server:
+  name: orders-gateway
+  listen: 127.0.0.1:8080
+  bearer_token:
+    env: MCP_TOKEN            # profile "default"
+  agents:
+    claude-desktop:
+      env: TOKEN_CLAUDE_DESKTOP
+      profile: full
+      requests_per_minute: 20
+      requests_per_hour: 300
+    cursor:
+      file: /run/secrets/cursor_token
+      profile: readonly
+      requests_per_minute: 10
+
+defaults:
+  timeout: 10s
+  max_response_bytes: 65536
+  requests_per_minute: 5
+  requests_per_hour: 60
+
+secrets:
+  ORDERS_KEY:
+    env: ORDERS_API_KEY
+  STORE_KEY:
+    file: /run/secrets/store_key
+  USER_TOKEN:
+    client_header: X-Orders-Token   # supplied by the MCP client on each request
+
+tools:
+  - name: search_orders
+    description: Find orders by status. Returns id, status and total for up to 20 orders.
+    profiles:
+      - default
+      - readonly
+      - full
+    timeout: 5s
+    max_response_bytes: 32768
+    requests_per_minute: 10
+    requests_per_hour: 100
+    params:
+      status:
+        type: string
+        description: Order status
+        required: true
+        enum:
+          - open
+          - shipped
+      customer:
+        type: string
+        description: Customer reference, for example CUST-1042
+        pattern: "^CUST-[0-9]{1,8}$"
+        min_length: 6
+        max_length: 13
+      limit:
+        type: integer
+        description: How many orders to return
+        default: 10
+        min: 1
+        max: 20
+      include_total:
+        type: boolean
+        description: Include the order total
+        default: true
+    request:
+      method: GET
+      url: https://api.example.com/v1/orders
+      query:
+        status: "{{ params.status }}"
+        customer: "{{ params.customer }}"   # left out when customer is omitted
+        limit: "{{ params.limit }}"
+      headers:
+        Authorization: "Bearer {{ secrets.ORDERS_KEY }}"
+    response:
+      pick: data.orders
+
+  - name: create_order
+    description: Create an order for a customer.
+    profiles:
+      - full
+    requests_per_minute: 2
+    params:
+      customer:
+        type: string
+        description: Customer reference
+        required: true
+        pattern: "^CUST-[0-9]{1,8}$"
+      amount:
+        type: number
+        description: Order total in pounds
+        required: true
+        min: 0.01
+        max: 10000
+    request:
+      method: POST
+      url: https://api.example.com/v1/orders
+      headers:
+        Authorization: "Bearer {{ secrets.ORDERS_KEY }}"
+        X-Store-Key: "{{ secrets.STORE_KEY }}"
+      body:
+        customer: "{{ params.customer }}"
+        amount: "{{ params.amount }}"
+        source: mcp
