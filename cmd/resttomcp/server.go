@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,7 +23,12 @@ func (rt *Runtime) MCPServer() *mcp.Server {
 			if req.Extra != nil {
 				header = req.Extra.Header
 			}
+			start := time.Now()
 			r := rt.Call(ctx, t, req.Params.Arguments, header)
+			if rt.Log != nil {
+				rt.Log.ToolCall(agentFrom(ctx), clientName(req.ClientInfo()), t.Cfg.Name,
+					req.Params.Arguments, rt.secretValues(header), r, time.Since(start))
+			}
 			out := &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: r.Text}},
 				IsError: r.IsError,
@@ -48,18 +54,38 @@ func (rt *Runtime) Handler() http.Handler {
 }
 
 func (rt *Runtime) auth(next http.Handler) http.Handler {
-	if rt.Bearer == "" {
+	if len(rt.tokens) == 0 {
 		return next
 	}
-	want := []byte("Bearer " + rt.Bearer)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+		got := []byte(r.Header.Get("Authorization"))
+		agent, ok := "", false
+		for _, t := range rt.tokens { // no early exit, so timing doesn't reveal which matched
+			if subtle.ConstantTimeCompare(got, []byte("Bearer "+t.token)) == 1 {
+				agent, ok = t.name, true
+			}
+		}
+		if !ok {
+			rt.Log.AuthRejected(r)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(WithAgent(r.Context(), agent)))
 	})
+}
+
+// clientName formats the client's self-reported name and version, or "" if it
+// sent none. Stateless HTTP only learns it from clients that send it with each
+// request, so the agent (token) label is the dependable identity.
+func clientName(c *mcp.Implementation) string {
+	switch {
+	case c == nil:
+		return ""
+	case c.Version == "":
+		return c.Name
+	}
+	return c.Name + "/" + c.Version
 }
 
 func isLoopback(addr string) bool {

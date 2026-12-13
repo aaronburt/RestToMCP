@@ -29,6 +29,9 @@ type ServerCfg struct {
 	Name        string  `yaml:"name"`
 	Listen      string  `yaml:"listen"`
 	BearerToken *Source `yaml:"bearer_token"`
+	// Agents gives each agent its own bearer token, so the request log can say
+	// which one made a call. The map key is the agent's name.
+	Agents map[string]Source `yaml:"agents"`
 }
 
 type Defaults struct {
@@ -76,6 +79,7 @@ type ResponseCfg struct {
 }
 
 var toolNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var agentNameRe = toolNameRe
 
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -124,6 +128,17 @@ func (c *Config) validate() error {
 		}
 		if c.Server.BearerToken.ClientHeader != "" {
 			return fmt.Errorf("server.bearer_token: use env or file")
+		}
+	}
+	for name, s := range c.Server.Agents {
+		if !agentNameRe.MatchString(name) {
+			return fmt.Errorf("server.agents: name %q must be 1-64 letters, digits, _ or -", name)
+		}
+		if err := s.check(); err != nil {
+			return fmt.Errorf("server.agents.%s: %w", name, err)
+		}
+		if s.ClientHeader != "" {
+			return fmt.Errorf("server.agents.%s: use env or file", name)
 		}
 	}
 	if len(c.Tools) == 0 {
