@@ -17,7 +17,8 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
 
 //go:embed default_config.yaml
 var defaultConfig []byte
