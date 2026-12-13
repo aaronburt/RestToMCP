@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,10 +19,14 @@ import (
 type Runtime struct {
 	Cfg     *Config
 	Secrets map[string]string
-	Bearer  string
+	tokens  []agentToken // accepted bearer tokens; empty means no auth
+	Log     *RequestLog  // nil when request logging is off
 	Tools   map[string]*Tool
 	Client  *http.Client
 }
+
+// agentToken is a bearer token and the name its holder shows up under in logs.
+type agentToken struct{ name, token string }
 
 type Tool struct {
 	Cfg      *ToolCfg
@@ -66,7 +71,31 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		if err != nil {
 			return nil, fmt.Errorf("server.bearer_token: %w", err)
 		}
-		rt.Bearer = v
+		if v == "" {
+			return nil, fmt.Errorf("server.bearer_token is empty")
+		}
+		rt.tokens = append(rt.tokens, agentToken{name: "default", token: v})
+	}
+	names := make([]string, 0, len(c.Server.Agents))
+	for name := range c.Server.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		src := c.Server.Agents[name]
+		v, err := src.resolve()
+		if err != nil {
+			return nil, fmt.Errorf("server.agents.%s: %w", name, err)
+		}
+		if v == "" {
+			return nil, fmt.Errorf("server.agents.%s: token is empty", name)
+		}
+		for _, t := range rt.tokens {
+			if t.token == v {
+				return nil, fmt.Errorf("server.agents.%s: same token as %s; each agent needs its own", name, t.name)
+			}
+		}
+		rt.tokens = append(rt.tokens, agentToken{name: name, token: v})
 	}
 	rt.Client = &http.Client{CheckRedirect: nil}
 	for i := range c.Tools {
@@ -116,10 +145,20 @@ type Result struct {
 	Text       string
 	Structured map[string]any
 	IsError    bool
+	Outcome    string // ok, rejected, rate_limited, upstream_error or error
+	Status     int    // upstream HTTP status, 0 if there was no response
 }
 
+// fail is a call that went wrong on our side or the upstream's.
 func fail(format string, a ...any) Result {
-	return Result{Text: fmt.Sprintf(format, a...), IsError: true}
+	return Result{Text: fmt.Sprintf(format, a...), IsError: true, Outcome: "error"}
+}
+
+// reject is a call refused before anything was sent upstream.
+func reject(outcome, format string, a ...any) Result {
+	r := fail(format, a...)
+	r.Outcome = outcome
+	return r
 }
 
 func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, header http.Header) Result {
@@ -128,15 +167,15 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 		dec := json.NewDecoder(bytes.NewReader(rawArgs))
 		dec.UseNumber()
 		if err := dec.Decode(&args); err != nil {
-			return fail("arguments must be a JSON object")
+			return reject("rejected", "arguments must be a JSON object")
 		}
 	}
 	params, err := t.Cfg.validateArgs(args)
 	if err != nil {
-		return fail("%v", err)
+		return reject("rejected", "%v", err)
 	}
 	if ok, wait := t.allow(); !ok {
-		return fail("rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
+		return reject("rate_limited", "rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
 	}
 
 	vals := &Values{Params: params, Secrets: map[string]string{}}
@@ -149,7 +188,7 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 		}
 		v := header.Get(s.ClientHeader)
 		if v == "" {
-			return fail("missing required header %s from the MCP client", s.ClientHeader)
+			return reject("rejected", "missing required header %s from the MCP client", s.ClientHeader)
 		}
 		vals.Secrets[name] = v
 	}
@@ -200,22 +239,28 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 		if len(text) > 2048 {
 			text = text[:2048]
 		}
-		return fail("upstream returned HTTP %d: %s", resp.StatusCode, text)
+		r := fail("upstream returned HTTP %d: %s", resp.StatusCode, text)
+		r.Outcome, r.Status = "upstream_error", resp.StatusCode
+		return r
 	}
 	ct := resp.Header.Get("Content-Type")
 	isJSON := strings.Contains(ct, "json")
 	if !isJSON && !strings.HasPrefix(ct, "text/") && ct != "" {
-		return fail("upstream returned unsupported content type %q", ct)
+		r := fail("upstream returned unsupported content type %q", ct)
+		r.Status = resp.StatusCode
+		return r
 	}
 
-	res := Result{Text: text}
+	res := Result{Text: text, Outcome: "ok", Status: resp.StatusCode}
 	if isJSON && !truncated {
 		var data any
 		if json.Unmarshal(body, &data) == nil {
 			if p := t.Cfg.Response.Pick; p != "" {
 				picked, ok := pick(data, p)
 				if !ok {
-					return fail("response has no field %q", p)
+					r := fail("response has no field %q", p)
+					r.Status = resp.StatusCode
+					return r
 				}
 				data = picked
 			}

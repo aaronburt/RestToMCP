@@ -18,7 +18,7 @@ Agent  ── MCP ──▶  RestToMCP  ── HTTP + your key ──▶  REST A
 
 Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
 
-Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and put `MCP_TOKEN=<long random string>` in `.env`, then start it:
+Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and copy `.env.example` to `.env` with a long random `MCP_TOKEN`, then start it:
 
 ```sh
 docker compose up -d
@@ -28,7 +28,7 @@ The [`compose.yaml`](compose.yaml) pulls the published image. Or build it yourse
 
 > **Local only by default.** `compose.yaml` publishes the port as `127.0.0.1:8080:8080`, so only the machine running it can connect. To host it externally, change it to `"8080:8080"` and put HTTPS in front (e.g. a reverse proxy), because the bearer token is otherwise sent in plain text. Always set `bearer_token` when you do.
 
-Clients then send `Authorization: Bearer <token>`. Every push to `main` publishes a new `vMAJOR.MINOR` release; the major comes from the `VERSION` file.
+Copy [`.env.example`](.env.example) to `.env` for the token and the logging settings. Clients then send `Authorization: Bearer <token>`. Every push to `main` publishes a new `vMAJOR.MINOR` release; the major comes from the `VERSION` file.
 
 ## Configuration
 
@@ -49,6 +49,29 @@ tools:
       query: { status: "{{ params.status }}" }
       headers: { Authorization: "Bearer {{ secrets.API_KEY }}" }
 ```
+
+## Logging
+
+Every tool call is logged to stdout, one JSON line each (`docker compose logs -f`):
+
+```json
+{"time":"2026-12-13T18:27:27Z","level":"INFO","msg":"tool_call","agent":"cursor","client":"cursor/1.2","tool":"search_orders","outcome":"ok","status":200,"duration_ms":143,"args":{"status":"open"}}
+```
+
+`outcome` is `ok`, `rejected` (bad arguments), `rate_limited`, `upstream_error` (non-2xx, see `status`) or `error`. Requests with a wrong bearer token are logged as `auth_rejected` with the caller's IP, never the token.
+
+Set these in `.env`: `LOG_REQUESTS=false` turns it off, `LOG_FORMAT=text` gives `key=value` lines, `LOG_ARGS=false` leaves the arguments out. Secrets and tokens are never logged; any secret value that shows up in the arguments is replaced with `***`.
+
+To tell agents apart, give each its own token under `server.agents`. The key is the name shown as `agent`, and `bearer_token` keeps working (shown as `default`):
+
+```yaml
+server:
+  agents:
+    claude-desktop: { env: TOKEN_CLAUDE_DESKTOP }
+    cursor:         { env: TOKEN_CURSOR }
+```
+
+`client` is the name and version the MCP client reports about itself. Not every client sends it, and it can be faked, so rely on `agent`.
 
 Run `./resttomcp check` to validate a config. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
 

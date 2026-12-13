@@ -53,6 +53,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if rt.Log, err = NewRequestLog(os.Stdout, os.Getenv); err != nil {
+		log.Fatal(err)
+	}
 	if os.Args[1] == "check" {
 		check(rt)
 		return
@@ -90,8 +93,8 @@ func check(rt *Runtime) {
 
 func serve(rt *Runtime) error {
 	addr := rt.Cfg.Server.Listen
-	if needsToken(addr) && rt.Bearer == "" {
-		return fmt.Errorf("listening on %s needs server.bearer_token; set one or listen on 127.0.0.1", addr)
+	if needsToken(addr) && len(rt.tokens) == 0 {
+		return fmt.Errorf("listening on %s needs server.bearer_token or server.agents; set one or listen on 127.0.0.1", addr)
 	}
 	srv := &http.Server{Addr: addr, Handler: rt.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
