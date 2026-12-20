@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -129,5 +131,70 @@ func TestOAuthConfigErrors(t *testing.T) {
 		if _, err := LoadConfig(p); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestOAuthAuthorizationCode(t *testing.T) {
+	t.Setenv("CLIENT_SECRET", "s3cret")
+	cfg := strings.Replace(oauthCfg, "      profile: readonly\ntools", "      profile: readonly\n      redirect_uris:\n        - https://app.example/cb\ntools", 1)
+	_, srv := profileRuntime(t, cfg)
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	verifier := "a-long-random-verifier-string-0123456789"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	authorize := func(redirect string, extra url.Values) *http.Response {
+		q := url.Values{"response_type": {"code"}, "client_id": {"abc123"}, "redirect_uri": {redirect}, "state": {"xyz"}}
+		for k, v := range extra {
+			q[k] = v
+		}
+		resp, err := noFollow.Get(srv.URL + "/oauth/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	getCode := func(extra url.Values) string {
+		resp := authorize("https://app.example/cb", extra)
+		loc, _ := url.Parse(resp.Header.Get("Location"))
+		if resp.StatusCode != 302 || loc.Query().Get("state") != "xyz" || loc.Query().Get("code") == "" {
+			t.Fatalf("authorize: %d %s", resp.StatusCode, loc)
+		}
+		return loc.Query().Get("code")
+	}
+	exchange := func(code, ver string) (int, map[string]any) {
+		return tokenReq(t, srv.URL, url.Values{"grant_type": {"authorization_code"}, "code": {code},
+			"redirect_uri": {"https://app.example/cb"}, "code_verifier": {ver}}, "abc123", "s3cret")
+	}
+
+	// Unregistered redirect URIs are never redirected to.
+	if resp := authorize("https://evil.example/cb", nil); resp.StatusCode != 400 {
+		t.Fatalf("bad redirect: %d", resp.StatusCode)
+	}
+	// Plain PKCE is refused.
+	if resp := authorize("https://app.example/cb", url.Values{"code_challenge": {challenge}, "code_challenge_method": {"plain"}}); !strings.Contains(resp.Header.Get("Location"), "error=invalid_request") {
+		t.Fatalf("plain pkce: %s", resp.Header.Get("Location"))
+	}
+
+	pk := url.Values{"code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	code := getCode(pk)
+	if c, body := exchange(code, "wrong"); c != 400 || body["error"] != "invalid_grant" {
+		t.Fatalf("wrong verifier: %d %v", c, body)
+	}
+	if c, _ := exchange(code, verifier); c != 400 { // burned by the failed attempt
+		t.Fatalf("code reused: %d", c)
+	}
+	code = getCode(pk)
+	c, body := exchange(code, verifier)
+	if c != 200 || body["access_token"] == "" {
+		t.Fatalf("exchange: %d %v", c, body)
+	}
+	if c, _ := exchange(code, verifier); c != 400 {
+		t.Fatalf("replay: %d", c)
+	}
+	// Without PKCE it still works, but the secret is required.
+	code = getCode(nil)
+	if c, _ := tokenReq(t, srv.URL, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://app.example/cb"}}, "abc123", "bad"); c != 401 {
+		t.Fatalf("bad secret: %d", c)
 	}
 }

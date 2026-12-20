@@ -27,6 +27,8 @@ server:
         env: CLIENT_SECRET_CLAUDE
       profile: readonly
       requests_per_minute: 10
+      redirect_uris:
+        - https://connector.example.com/oauth/callback  # the redirect URL your connector shows
 
 defaults:
   timeout: 10s

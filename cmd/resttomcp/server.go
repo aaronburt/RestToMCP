@@ -91,6 +91,9 @@ func (rt *Runtime) Handler() http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	if rt.oauth != nil {
 		mux.HandleFunc("/oauth/token", rt.oauth.handleToken(rt))
+		if rt.oauth.authCodeEnabled() {
+			mux.HandleFunc("/oauth/authorize", rt.oauth.handleAuthorize)
+		}
 		mux.HandleFunc("/.well-known/oauth-authorization-server", rt.oauth.handleMetadata)
 		mux.HandleFunc("/.well-known/oauth-protected-resource", rt.oauth.handleResource)
 	}

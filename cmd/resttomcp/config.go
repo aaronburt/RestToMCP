@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -64,6 +65,9 @@ type ClientCfg struct {
 	Profile           string `yaml:"profile"`
 	RequestsPerMinute int    `yaml:"requests_per_minute"`
 	RequestsPerHour   int    `yaml:"requests_per_hour"`
+	// RedirectURIs turns on the authorization code flow for this client: the
+	// only URIs /oauth/authorize will send a code to, matched exactly.
+	RedirectURIs []string `yaml:"redirect_uris"`
 }
 
 // DefaultProfile is the profile of the legacy bearer_token, of agents that name
@@ -219,6 +223,12 @@ func (c *Config) validate() error {
 		}
 		if cl.RequestsPerMinute < 0 || cl.RequestsPerHour < 0 {
 			return fmt.Errorf("server.clients.%s: rate limits cannot be negative", name)
+		}
+		for _, ru := range cl.RedirectURIs {
+			u, err := url.Parse(ru)
+			if err != nil || !u.IsAbs() || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Host+":0"))) {
+				return fmt.Errorf("server.clients.%s: redirect_uris entry %q must be an absolute https URL (http only for localhost) with no fragment", name, ru)
+			}
 		}
 		if cl.Profile != "" && !profileNameRe.MatchString(cl.Profile) {
 			return fmt.Errorf("server.clients.%s: profile %q must be 1-64 letters, digits, _ or -", name, cl.Profile)
