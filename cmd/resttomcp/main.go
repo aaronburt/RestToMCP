@@ -27,23 +27,58 @@ var defaultConfig []byte
 const usage = `usage:
   resttomcp serve [--config tools.yaml] [--listen addr]
   resttomcp check [--config tools.yaml]
+  resttomcp keygen
+  resttomcp encrypt [--config tools.yaml] [--out tools.enc] [--version N]
+  resttomcp decrypt [--config tools.enc]
 
-If the config file does not exist, serve and check write a default one first.`
+--config may also be an https URL or a .enc file holding a config made with
+encrypt. The server then needs RESTTOMCP_SERVERLESS_KEY, polls for newer
+versions and applies them live (for hosts such as Cloud Run with no disk).
+Otherwise, if the config file does not exist, serve and check write a default.`
 
 func main() {
-	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "check"}, os.Args[1]) {
+	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "check", "keygen", "encrypt", "decrypt"}, os.Args[1]) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	path := fs.String("config", "tools.yaml", "path to the YAML config")
 	listen := fs.String("listen", "", "listen address, overrides the config")
+	out := fs.String("out", "tools.enc", "encrypt: where to write the encrypted config")
+	ver := fs.Uint64("version", 0, "encrypt: version to publish as (default: the current time, so it only grows)")
 	fs.Parse(os.Args[2:])
 
-	if err := ensureConfig(*path); err != nil {
-		log.Fatal(err)
+	switch os.Args[1] {
+	case "keygen":
+		fatal(runKeygen())
+		return
+	case "encrypt":
+		fatal(runEncrypt(*path, *out, *ver, os.Getenv))
+		return
+	case "decrypt":
+		fatal(runDecrypt(*path, os.Getenv))
+		return
 	}
-	cfg, err := LoadConfig(*path)
+
+	var src *encSource
+	var cfg *Config
+	var version uint64
+	var err error
+	if isEncryptedSpec(*path) {
+		if src, err = newEncSource(*path, os.Getenv); err != nil {
+			log.Fatal(err)
+		}
+		var data []byte
+		if data, version, err = src.Fetch(); err != nil {
+			log.Fatal(err)
+		}
+		cfg, err = ParseConfig(data, *path)
+	} else {
+		if err := ensureConfig(*path); err != nil {
+			log.Fatal(err)
+		}
+		cfg, err = LoadConfig(*path)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -62,7 +97,7 @@ func main() {
 		check(rt)
 		return
 	}
-	if err := serve(rt); err != nil {
+	if err := serve(rt, src, version); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -105,7 +140,7 @@ func check(rt *Runtime) {
 	fmt.Printf("ok: %d tool(s), %d hidden\n", len(names), len(rt.Cfg.Hidden()))
 }
 
-func serve(rt *Runtime) error {
+func serve(rt *Runtime, src *encSource, cfgVersion uint64) error {
 	addr := rt.Cfg.Server.Listen
 	if err := checkAuth(addr, len(rt.tokens) > 0 || rt.oauth != nil, rt.Cfg.Server.UnsafeNoAuth); err != nil {
 		return err
@@ -113,9 +148,14 @@ func serve(rt *Runtime) error {
 	if rt.Cfg.Server.UnsafeNoAuth && needsToken(addr) {
 		log.Printf("WARNING: server.unsafe_no_auth is set, so anyone who can reach %s can call every tool without a token; only use this behind something that authenticates callers", addr)
 	}
-	srv := &http.Server{Addr: addr, Handler: rt.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	live := NewLive(rt, src, cfgVersion)
+	srv := &http.Server{Addr: addr, Handler: live, ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if src != nil {
+		go live.Watch(ctx.Done())
+		log.Printf("config is encrypted (version %d); checking %s for newer versions every %s", cfgVersion, src.spec, src.poll)
+	}
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -127,4 +167,10 @@ func serve(rt *Runtime) error {
 		return err
 	}
 	return nil
+}
+
+func fatal(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
 }
