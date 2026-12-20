@@ -180,6 +180,11 @@ func (rt *Runtime) secretValues(header http.Header) []string {
 	for _, t := range rt.tokens {
 		out = append(out, t.token)
 	}
+	if rt.oauth != nil {
+		for _, c := range rt.oauth.clients {
+			out = append(out, c.secret)
+		}
+	}
 	for _, s := range rt.Cfg.Secrets {
 		if s.ClientHeader != "" {
 			out = append(out, header.Get(s.ClientHeader))

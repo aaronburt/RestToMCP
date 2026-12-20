@@ -177,7 +177,7 @@ func TestSchemaCoversEveryConfigKey(t *testing.T) {
 		}
 		// The shared Source type also has client_header, which config validation
 		// rejects for server tokens, so the schema leaves it out there.
-		if path == "config.server.bearer_token" || path == "config.server.agents.*" {
+		if path == "config.server.bearer_token" || path == "config.server.agents.*" || path == "config.server.clients.*.client_secret" {
 			want = slices.DeleteFunc(want, func(k string) bool { return k == "client_header" })
 		}
 		sort.Strings(want)

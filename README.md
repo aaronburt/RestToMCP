@@ -83,6 +83,25 @@ To tell agents apart, give each its own token under `server.agents`. The key is 
 
 `client` is the name and version the MCP client reports about itself. Not every client sends it, and it can be faked, so rely on `agent`.
 
+## Client ID and secret
+
+Some MCP clients, such as Claude custom connectors, ask for an OAuth client ID and client secret instead of a bearer token. Define them under `server.clients`:
+
+```yaml
+server:
+  clients:
+    claude-connector:
+      client_id: claude-connector
+      client_secret:
+        env: CLIENT_SECRET_CLAUDE   # or file: /run/secrets/claude_secret
+      profile: readonly
+      requests_per_minute: 10
+```
+
+The key is the name shown as `agent` in the request log. `profile` and the rate limits work as they do for agents, and `clients` can be used alongside `bearer_token` and `agents`. The client ID is not secret; the secret must be set and is never logged.
+
+A client swaps its ID and secret for a bearer token at `POST /oauth/token` (OAuth 2.0 client credentials grant, credentials by HTTP Basic or in the form body). The token lasts one hour, is kept in memory, and is used as `Authorization: Bearer <token>` on `/mcp`. Discovery documents are served at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`. Behind a proxy, send `X-Forwarded-Proto` so the URLs say `https`. Use TLS: the secret crosses the network. Only the client credentials grant is supported, so a client that insists on the authorization code flow with a browser sign-in will not work.
+
 ## Profiles
 
 Profiles limit which tools an agent can use. Give each agent a token and a profile, then list the profiles that may use each tool:

@@ -107,7 +107,7 @@ func check(rt *Runtime) {
 
 func serve(rt *Runtime) error {
 	addr := rt.Cfg.Server.Listen
-	if err := checkAuth(addr, len(rt.tokens) > 0, rt.Cfg.Server.UnsafeNoAuth); err != nil {
+	if err := checkAuth(addr, len(rt.tokens) > 0 || rt.oauth != nil, rt.Cfg.Server.UnsafeNoAuth); err != nil {
 		return err
 	}
 	if rt.Cfg.Server.UnsafeNoAuth && needsToken(addr) {

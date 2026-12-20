@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,6 +71,14 @@ func (rt *Runtime) logDenied(profile string) mcp.Middleware {
 // maxRequestBytes caps an incoming MCP request body.
 const maxRequestBytes = 1 << 20
 
+func baseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
 func (rt *Runtime) Handler() http.Handler {
 	servers := map[string]*mcp.Server{}
 	for _, p := range rt.Cfg.Profiles() {
@@ -80,6 +89,11 @@ func (rt *Runtime) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	if rt.oauth != nil {
+		mux.HandleFunc("/oauth/token", rt.oauth.handleToken(rt))
+		mux.HandleFunc("/.well-known/oauth-authorization-server", rt.oauth.handleMetadata)
+		mux.HandleFunc("/.well-known/oauth-protected-resource", rt.oauth.handleResource)
+	}
 	mux.Handle("/mcp", rt.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		mcpH.ServeHTTP(w, r)
@@ -88,7 +102,7 @@ func (rt *Runtime) Handler() http.Handler {
 }
 
 func (rt *Runtime) auth(next http.Handler) http.Handler {
-	if len(rt.tokens) == 0 {
+	if len(rt.tokens) == 0 && rt.oauth == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,9 +113,18 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 				caller, ok = Caller{Agent: t.name, Profile: t.profile}, true
 			}
 		}
+		if !ok && rt.oauth != nil {
+			if tok, found := strings.CutPrefix(string(got), "Bearer "); found {
+				caller, ok = rt.oauth.lookup(tok)
+			}
+		}
 		if !ok {
 			rt.Log.AuthRejected(r)
-			w.Header().Set("WWW-Authenticate", "Bearer")
+			challenge := "Bearer"
+			if rt.oauth != nil {
+				challenge = `Bearer resource_metadata="` + baseURL(r) + `/.well-known/oauth-protected-resource"`
+			}
+			w.Header().Set("WWW-Authenticate", challenge)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -140,7 +163,7 @@ func needsToken(listen string) bool { return !isLoopback(listen) }
 // opted out with server.unsafe_no_auth.
 func checkAuth(listen string, haveTokens, unsafeNoAuth bool) error {
 	if needsToken(listen) && !haveTokens && !unsafeNoAuth {
-		return fmt.Errorf("listening on %s needs server.bearer_token or server.agents; set one, listen on 127.0.0.1, or (if something else in front authenticates callers) set server.unsafe_no_auth: true", listen)
+		return fmt.Errorf("listening on %s needs server.bearer_token, server.agents or server.clients; set one, listen on 127.0.0.1, or (if something else in front authenticates callers) set server.unsafe_no_auth: true", listen)
 	}
 	return nil
 }
