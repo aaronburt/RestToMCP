@@ -140,6 +140,14 @@
                 "pattern": "^[^:\\s]+$",
                 "description": "The client ID. Not secret, but must be unique and cannot contain a colon or whitespace."
               },
+              "redirect_uris": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Turns on the authorization code flow (with optional PKCE S256) at /oauth/authorize for this client, for connectors such as Gemini Enterprise. The only URLs a code is sent to, matched exactly. Must be https (http only for localhost)."
+              },
               "client_secret": {
                 "type": "object",
                 "additionalProperties": false,
