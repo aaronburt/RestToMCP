@@ -41,7 +41,7 @@ gh attestation verify oci://ghcr.io/aaronburt/resttomcp:latest -R aaronburt/Rest
 
 Each release also has a `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`).
 
-> **Windows antivirus warning (known issue).** Microsoft Defender may flag `resttomcp-windows-*.exe` as `Trojan:Script/Wacatac.B!ml`. This is a false positive: `!ml` is a machine-learning guess that often hits new, unsigned Go programs, and no other engine on VirusTotal flags the file (each release links its scan). The attestation above shows GitHub built it from this source. If Defender blocks it, check it as above, then allow it, or build from source with `go build ./cmd/resttomcp`.
+> **Antivirus false positive (known issue).** Microsoft Defender's machine-learning engine sometimes flags a release binary as `Trojan:Script/Wacatac.*!ml`, and which one varies from release to release. This is a false positive: `!ml` is a cloud model's guess about new, unsigned programs, not a signature match, and no other engine on VirusTotal flags the files (each release links its scan). The attestation above shows GitHub built it from this source. If Defender blocks a file, verify it as above, then allow it or build from source with `go build ./cmd/resttomcp`.
 
 ## Configuration
 
