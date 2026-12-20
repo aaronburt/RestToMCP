@@ -1,0 +1,189 @@
+package main
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const encTestYAML = `
+version: 1
+tools:
+  - name: %s
+    description: test
+    profiles:
+      - default
+    request:
+      method: GET
+      url: https://example.com/x
+`
+
+func testYAML(name string) []byte { return []byte(strings.Replace(encTestYAML, "%s", name, 1)) }
+
+func mustKey(t *testing.T) []byte {
+	t.Helper()
+	s, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := parseKey(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func TestEncryptRoundTripAndTamper(t *testing.T) {
+	k1, k2 := mustKey(t), mustKey(t)
+	blob, err := Encrypt(k1, []byte("hello"), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(blob, []byte("hello")) {
+		t.Error("plaintext visible in the file")
+	}
+	pt, v, err := Decrypt([][]byte{k2, k1}, blob) // second key opens it, as in rotation
+	if err != nil || string(pt) != "hello" || v != 7 {
+		t.Fatalf("got %q %d %v", pt, v, err)
+	}
+	if _, _, err := Decrypt([][]byte{k2}, blob); err == nil {
+		t.Error("opened with the wrong key")
+	}
+	for _, i := range []int{3, len(encMagic) + 7, encHeaderLength + 1, len(blob) - 1} { // magic, version, ciphertext, tag
+		bad := append([]byte(nil), blob...)
+		bad[i] ^= 1
+		if _, _, err := Decrypt([][]byte{k1}, bad); err == nil {
+			t.Errorf("tampered byte %d accepted", i)
+		}
+	}
+	if _, _, err := Decrypt([][]byte{k1}, []byte("short")); err == nil {
+		t.Error("garbage accepted")
+	}
+}
+
+func TestParseKeyRejectsBad(t *testing.T) {
+	for _, s := range []string{"", "abc", "AAAA"} {
+		if _, err := parseKey(s); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}
+
+func TestSpecDetection(t *testing.T) {
+	for spec, want := range map[string]bool{"tools.yaml": false, "tools.enc": true, "https://x/y": true, "http://localhost/y": true, "./a/tools.yml": false} {
+		if isEncryptedSpec(spec) != want {
+			t.Errorf("%s: want %v", spec, want)
+		}
+	}
+	env := func(k string) string { return map[string]string{envKey: mustKeyStr(t)}[k] }
+	if _, err := newEncSource("http://example.com/x.enc", env); err == nil {
+		t.Error("plain http to a remote host accepted")
+	}
+	if _, err := newEncSource("http://127.0.0.1:9/x.enc", env); err != nil {
+		t.Errorf("localhost http refused: %v", err)
+	}
+	if _, err := newEncSource("https://example.com/x.enc", func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), envKey) {
+		t.Errorf("missing key not reported: %v", err)
+	}
+}
+
+func mustKeyStr(t *testing.T) string {
+	s, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A server started from a URL picks up a newer config live, ignores an older or
+// forged one, and keeps serving the last good config throughout.
+func TestLiveReloadFromURL(t *testing.T) {
+	keyStr := mustKeyStr(t)
+	key, _ := parseKey(keyStr)
+	var blob atomic.Pointer[[]byte]
+	publish := func(k []byte, yaml []byte, v uint64) {
+		b, err := Encrypt(k, yaml, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blob.Store(&b)
+	}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(*blob.Load()) }))
+	defer up.Close()
+	publish(key, testYAML("first"), 10)
+
+	src, err := newEncSource(up.URL+"/tools.enc", func(k string) string { return map[string]string{envKey: keyStr}[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, v, err := src.Fetch()
+	if err != nil || v != 10 {
+		t.Fatal(v, err)
+	}
+	cfg, err := ParseConfig(data, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := NewLive(rt, src, v)
+	has := func(name string) bool { _, ok := live.rt.Load().Tools[name]; return ok }
+	if !has("first") {
+		t.Fatal("first config not loaded")
+	}
+
+	publish(key, testYAML("second"), 11)
+	live.Reload()
+	if !has("second") || has("first") {
+		t.Error("newer config not applied")
+	}
+	publish(key, testYAML("old"), 5)
+	live.Reload()
+	if has("old") || !has("second") {
+		t.Error("older version was applied")
+	}
+	publish(mustKey(t), testYAML("forged"), 99)
+	live.Reload()
+	if has("forged") || !has("second") {
+		t.Error("config under another key was applied")
+	}
+	publish(key, []byte("version: 1\ntools: []\n"), 12)
+	live.Reload()
+	if !has("second") {
+		t.Error("invalid config replaced a good one")
+	}
+	publish(key, testYAML("third"), 13)
+	live.Reload()
+	if !has("third") {
+		t.Error("recovery after a bad config failed")
+	}
+}
+
+func TestEncryptCommandChecksConfigAndWritesFile(t *testing.T) {
+	dir := t.TempDir()
+	keyStr := mustKeyStr(t)
+	env := func(k string) string { return map[string]string{envKey: keyStr}[k] }
+	in, out := filepath.Join(dir, "tools.yaml"), filepath.Join(dir, "tools.enc")
+	os.WriteFile(in, []byte("version: 2\n"), 0o600)
+	if err := runEncrypt(in, out, 0, env); err == nil {
+		t.Error("invalid config was encrypted")
+	}
+	os.WriteFile(in, testYAML("a"), 0o600)
+	if err := runEncrypt(in, out, 3, env); err != nil {
+		t.Fatal(err)
+	}
+	src, err := newEncSource(out, env) // a local .enc file works as --config too
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, v, err := src.Fetch(); err != nil || v != 3 || !bytes.Contains(pt, []byte("name: a")) {
+		t.Fatalf("%q %d %v", pt, v, err)
+	}
+}
