@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -134,3 +135,12 @@ func isLoopback(addr string) bool {
 }
 
 func needsToken(listen string) bool { return !isLoopback(listen) }
+
+// checkAuth refuses to listen beyond loopback with no token, unless the config
+// opted out with server.unsafe_no_auth.
+func checkAuth(listen string, haveTokens, unsafeNoAuth bool) error {
+	if needsToken(listen) && !haveTokens && !unsafeNoAuth {
+		return fmt.Errorf("listening on %s needs server.bearer_token or server.agents; set one, listen on 127.0.0.1, or (if something else in front authenticates callers) set server.unsafe_no_auth: true", listen)
+	}
+	return nil
+}
