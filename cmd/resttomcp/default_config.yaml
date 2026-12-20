@@ -9,6 +9,9 @@ instructions: |
 server:
   name: resttomcp
   listen: 127.0.0.1:8080
+  # UNSAFE: skips bearer auth when listening beyond loopback. Only if something
+  # in front (e.g. Cloud Run IAM) already authenticates callers.
+  # unsafe_no_auth: true
   # Give each agent its own token and a profile (see README, "Profiles").
   # agents:
   #   claude-desktop:

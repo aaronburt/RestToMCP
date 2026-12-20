@@ -107,8 +107,11 @@ func check(rt *Runtime) {
 
 func serve(rt *Runtime) error {
 	addr := rt.Cfg.Server.Listen
-	if needsToken(addr) && len(rt.tokens) == 0 {
-		return fmt.Errorf("listening on %s needs server.bearer_token or server.agents; set one or listen on 127.0.0.1", addr)
+	if err := checkAuth(addr, len(rt.tokens) > 0, rt.Cfg.Server.UnsafeNoAuth); err != nil {
+		return err
+	}
+	if rt.Cfg.Server.UnsafeNoAuth && needsToken(addr) {
+		log.Printf("WARNING: server.unsafe_no_auth is set, so anyone who can reach %s can call every tool without a token; only use this behind something that authenticates callers", addr)
 	}
 	srv := &http.Server{Addr: addr, Handler: rt.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

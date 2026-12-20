@@ -34,6 +34,10 @@ type ServerCfg struct {
 	// Agents gives each agent its own bearer token, so the request log can say
 	// which one made a call. The map key is the agent's name.
 	Agents map[string]AgentCfg `yaml:"agents"`
+	// UnsafeNoAuth lets the server listen on a non-loopback address with no
+	// bearer token at all. Only for hosts where something else in front already
+	// decides who may call it (for example Cloud Run with IAM).
+	UnsafeNoAuth bool `yaml:"unsafe_no_auth"`
 }
 
 // AgentCfg is an agent's token plus the profile that decides which tools it
@@ -155,6 +159,9 @@ func (c *Config) validate() error {
 		if c.Server.BearerToken.ClientHeader != "" {
 			return fmt.Errorf("server.bearer_token: use env or file")
 		}
+	}
+	if c.Server.UnsafeNoAuth && (c.Server.BearerToken != nil || len(c.Server.Agents) > 0) {
+		return fmt.Errorf("server.unsafe_no_auth cannot be combined with bearer_token or agents; remove one or the other")
 	}
 	for name, a := range c.Server.Agents {
 		s := a.Source

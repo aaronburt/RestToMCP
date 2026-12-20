@@ -31,7 +31,7 @@
         "listen": {
           "type": "string",
           "default": "127.0.0.1:8080",
-          "description": "host:port to listen on. Anything other than a loopback address requires bearer_token or agents. The --listen flag overrides this (the Docker image uses 0.0.0.0:8080)."
+          "description": "host:port to listen on. Anything other than a loopback address requires bearer_token or agents, unless unsafe_no_auth is set. The --listen flag overrides this (the Docker image uses 0.0.0.0:8080)."
         },
         "bearer_token": {
           "type": "object",
@@ -61,6 +61,11 @@
               ]
             }
           ]
+        },
+        "unsafe_no_auth": {
+          "type": "boolean",
+          "default": false,
+          "description": "UNSAFE. Lets the server listen on a non-loopback address with no bearer token, so anyone who can reach it can call every tool its `default` profile exposes. Only for hosts where something in front already authenticates callers (for example Cloud Run with IAM required). Cannot be combined with bearer_token or agents."
         },
         "agents": {
           "type": "object",
