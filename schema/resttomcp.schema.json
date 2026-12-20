@@ -118,6 +118,75 @@
               }
             ]
           }
+        },
+        "clients": {
+          "type": "object",
+          "description": "OAuth client-credentials clients, for MCP clients that connect with a client ID and secret. Each exchanges them at POST /oauth/token for a bearer token that lasts one hour and carries the client's profile and rate limits. The key is the name shown as the agent in logs and must not clash with an agent name.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "client_id",
+              "client_secret"
+            ],
+            "description": "One OAuth client.",
+            "properties": {
+              "client_id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^:\\s]+$",
+                "description": "The client ID. Not secret, but must be unique and cannot contain a colon or whitespace."
+              },
+              "client_secret": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where the client secret comes from. Set exactly one of env or file.",
+                "properties": {
+                  "env": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+                  },
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "env"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  }
+                ]
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                "default": "default",
+                "description": "Profile this agent has. A tool is visible and callable only if its `profiles` list names this profile. Agents without a profile have `default`."
+              },
+              "requests_per_minute": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most calls allowed per minute by this agent across all tools. 0 or unset means no per-minute limit. In memory only; resets on restart."
+              },
+              "requests_per_hour": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most calls allowed per hour by this agent across all tools. 0 or unset means no per-hour limit. In memory only; resets on restart."
+              }
+            }
+          }
         }
       }
     },
@@ -128,7 +197,7 @@
       "properties": {
         "timeout": {
           "type": "string",
-          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$",
           "default": "10s",
           "examples": [
             "5s",
@@ -247,7 +316,7 @@
           },
           "timeout": {
             "type": "string",
-            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$",
             "examples": [
               "5s",
               "1m"

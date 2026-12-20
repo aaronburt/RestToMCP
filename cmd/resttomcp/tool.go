@@ -21,6 +21,7 @@ import (
 type Runtime struct {
 	Cfg     *Config
 	Secrets map[string]string
+	oauth   *oauthStore  // issued client-credentials tokens; nil when no clients
 	tokens  []agentToken // accepted bearer tokens; empty means no auth
 	// agentLimits holds each limited agent's per-minute and per-hour limiters.
 	agentLimits map[string][]*rate.Limiter
@@ -103,6 +104,18 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		rt.tokens = append(rt.tokens, agentToken{name: name, profile: cmp.Or(a.Profile, DefaultProfile), token: v})
 		if ls := nonNil(limiter(a.RequestsPerMinute, time.Minute), limiter(a.RequestsPerHour, time.Hour)); len(ls) > 0 {
 			rt.agentLimits[name] = ls
+		}
+	}
+	if len(c.Server.Clients) > 0 {
+		store, err := newOAuthStore(c)
+		if err != nil {
+			return nil, err
+		}
+		rt.oauth = store
+		for name, cl := range c.Server.Clients {
+			if ls := nonNil(limiter(cl.RequestsPerMinute, time.Minute), limiter(cl.RequestsPerHour, time.Hour)); len(ls) > 0 {
+				rt.agentLimits[name] = ls
+			}
 		}
 	}
 	rt.Client = &http.Client{CheckRedirect: nil}

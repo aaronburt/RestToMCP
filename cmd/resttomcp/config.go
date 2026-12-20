@@ -34,6 +34,11 @@ type ServerCfg struct {
 	// Agents gives each agent its own bearer token, so the request log can say
 	// which one made a call. The map key is the agent's name.
 	Agents map[string]AgentCfg `yaml:"agents"`
+	// Clients are OAuth client-credentials clients (client ID and secret), for
+	// MCP clients that connect that way. Each swaps its ID and secret at
+	// /oauth/token for a short-lived bearer token. The map key is the name shown
+	// in logs, and shares its namespace with Agents.
+	Clients map[string]ClientCfg `yaml:"clients"`
 	// UnsafeNoAuth lets the server listen on a non-loopback address with no
 	// bearer token at all. Only for hosts where something else in front already
 	// decides who may call it (for example Cloud Run with IAM).
@@ -49,6 +54,16 @@ type AgentCfg struct {
 	// tool's own limits. 0 or unset means no limit for the agent.
 	RequestsPerMinute int `yaml:"requests_per_minute"`
 	RequestsPerHour   int `yaml:"requests_per_hour"`
+}
+
+// ClientCfg is an OAuth client: a public client ID, a secret held in the
+// environment or a file, and the profile and limits its tokens get.
+type ClientCfg struct {
+	ClientID          string `yaml:"client_id"`
+	Secret            Source `yaml:"client_secret"`
+	Profile           string `yaml:"profile"`
+	RequestsPerMinute int    `yaml:"requests_per_minute"`
+	RequestsPerHour   int    `yaml:"requests_per_hour"`
 }
 
 // DefaultProfile is the profile of the legacy bearer_token, of agents that name
@@ -160,8 +175,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("server.bearer_token: use env or file")
 		}
 	}
-	if c.Server.UnsafeNoAuth && (c.Server.BearerToken != nil || len(c.Server.Agents) > 0) {
-		return fmt.Errorf("server.unsafe_no_auth cannot be combined with bearer_token or agents; remove one or the other")
+	if c.Server.UnsafeNoAuth && (c.Server.BearerToken != nil || len(c.Server.Agents) > 0 || len(c.Server.Clients) > 0) {
+		return fmt.Errorf("server.unsafe_no_auth cannot be combined with bearer_token, agents or clients; remove one or the other")
 	}
 	for name, a := range c.Server.Agents {
 		s := a.Source
@@ -179,6 +194,34 @@ func (c *Config) validate() error {
 		}
 		if a.Profile != "" && !profileNameRe.MatchString(a.Profile) {
 			return fmt.Errorf("server.agents.%s: profile %q must be 1-64 letters, digits, _ or -", name, a.Profile)
+		}
+	}
+	ids := map[string]string{}
+	for name, cl := range c.Server.Clients {
+		if !agentNameRe.MatchString(name) {
+			return fmt.Errorf("server.clients: name %q must be 1-64 letters, digits, _ or -", name)
+		}
+		if _, dup := c.Server.Agents[name]; dup {
+			return fmt.Errorf("server.clients.%s: name already used by an agent", name)
+		}
+		if cl.ClientID == "" || strings.ContainsAny(cl.ClientID, ": \t\r\n") {
+			return fmt.Errorf("server.clients.%s: client_id is required and cannot contain a colon or whitespace", name)
+		}
+		if other, dup := ids[cl.ClientID]; dup {
+			return fmt.Errorf("server.clients.%s: client_id already used by %s", name, other)
+		}
+		ids[cl.ClientID] = name
+		if err := cl.Secret.check(); err != nil {
+			return fmt.Errorf("server.clients.%s.client_secret: %w", name, err)
+		}
+		if cl.Secret.ClientHeader != "" {
+			return fmt.Errorf("server.clients.%s.client_secret: use env or file", name)
+		}
+		if cl.RequestsPerMinute < 0 || cl.RequestsPerHour < 0 {
+			return fmt.Errorf("server.clients.%s: rate limits cannot be negative", name)
+		}
+		if cl.Profile != "" && !profileNameRe.MatchString(cl.Profile) {
+			return fmt.Errorf("server.clients.%s: profile %q must be 1-64 letters, digits, _ or -", name, cl.Profile)
 		}
 	}
 	if len(c.Tools) == 0 {
@@ -208,6 +251,11 @@ func (c *Config) Profiles() []string {
 	for _, a := range c.Server.Agents {
 		if a.Profile != "" {
 			set[a.Profile] = true
+		}
+	}
+	for _, cl := range c.Server.Clients {
+		if cl.Profile != "" {
+			set[cl.Profile] = true
 		}
 	}
 	out := make([]string, 0, len(set))

@@ -20,6 +20,13 @@ server:
       file: /run/secrets/cursor_token
       profile: readonly
       requests_per_minute: 10
+  clients:
+    claude-connector:
+      client_id: claude-connector
+      client_secret:
+        env: CLIENT_SECRET_CLAUDE
+      profile: readonly
+      requests_per_minute: 10
 
 defaults:
   timeout: 10s
