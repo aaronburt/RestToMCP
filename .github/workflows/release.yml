@@ -104,11 +104,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           ext=""; [ "$GOOS" = windows ] && ext=".exe"
-          # Windows .exe files keep their symbols: stripped Go binaries are a
-          # common antivirus false positive.
-          flags="-X main.version=$VERSION"
-          [ "$GOOS" = windows ] || flags="-s -w $flags"
-          go build -trimpath -ldflags="$flags" \
+          # Symbols are kept (no -s -w): stripped Go binaries are a common
+          # antivirus false positive.
+          go build -trimpath -ldflags="-X main.version=$VERSION" \
             -o "dist/resttomcp-$GOOS-$GOARCH$ext" ./cmd/resttomcp
       # Signed build provenance: proves this repo's workflow built the file.
       - uses: actions/attest@v4
