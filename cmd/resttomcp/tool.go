@@ -19,19 +19,16 @@ import (
 )
 
 type Runtime struct {
-	Cfg     *Config
-	Secrets map[string]string
-	oauth   *oauthStore  // issued client-credentials tokens; nil when no clients
-	tokens  []agentToken // accepted bearer tokens; empty means no auth
-	// agentLimits holds each limited agent's per-minute and per-hour limiters.
+	Cfg         *Config
+	Secrets     map[string]string
+	oauth       *oauthStore
+	tokens      []agentToken
 	agentLimits map[string][]*rate.Limiter
-	Log         *RequestLog // nil when request logging is off
+	Log         *RequestLog
 	Tools       map[string]*Tool
 	Client      *http.Client
 }
 
-// agentToken is a bearer token, the name its holder shows up under in logs, and
-// the profile that decides which tools the holder can use.
 type agentToken struct{ name, profile, token string }
 
 type Tool struct {
@@ -40,6 +37,7 @@ type Tool struct {
 	timeout  time.Duration
 	minute   *rate.Limiter
 	hour     *rate.Limiter
+	cache    *responseCache
 }
 
 func (s Source) resolve() (string, error) {
@@ -137,6 +135,11 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		}
 		t.minute = limiter(perMin, time.Minute)
 		t.hour = limiter(perHour, time.Hour)
+		cacheTTL := c.Defaults.CacheTTL
+		if tc.CacheTTL != nil {
+			cacheTTL = *tc.CacheTTL
+		}
+		t.cache = newResponseCache(cacheTTL)
 		rt.Tools[tc.Name] = t
 	}
 	return rt, nil
@@ -159,13 +162,9 @@ func nonNil(ls ...*rate.Limiter) []*rate.Limiter {
 	return out
 }
 
-// allow takes one call from the agent's limits (if it has any) and the tool's
-// limits. If any is exhausted nothing is used up and it says how long to wait.
 func (rt *Runtime) allow(agent string, t *Tool) (bool, time.Duration) {
 	var res []*rate.Reservation
 	var wait time.Duration
-	// One timestamp throughout: CancelAt only gives tokens back when it is not
-	// later than the time the reservation was made for.
 	now := time.Now()
 	for _, l := range slices.Concat(rt.agentLimits[agent], nonNil(t.minute, t.hour)) {
 		r := l.ReserveN(now, 1)
@@ -185,16 +184,15 @@ type Result struct {
 	Text       string
 	Structured map[string]any
 	IsError    bool
-	Outcome    string // ok, rejected, rate_limited, upstream_error or error
-	Status     int    // upstream HTTP status, 0 if there was no response
+	Outcome    string
+	Status     int
+	Cached     bool
 }
 
-// fail is a call that went wrong on our side or the upstream's.
 func fail(format string, a ...any) Result {
 	return Result{Text: fmt.Sprintf(format, a...), IsError: true, Outcome: "error"}
 }
 
-// reject is a call refused before anything was sent upstream.
 func reject(outcome, format string, a ...any) Result {
 	r := fail(format, a...)
 	r.Outcome = outcome
@@ -214,23 +212,38 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	if err != nil {
 		return reject("rejected", "%v", err)
 	}
-	if ok, wait := rt.allow(callerFrom(ctx).Agent, t); !ok {
-		return reject("rate_limited", "rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
-	}
 
 	vals := &Values{Params: params, Secrets: map[string]string{}}
 	for k, v := range rt.Secrets {
 		vals.Secrets[k] = v
 	}
+	var headerSecretNames []string
 	for name, s := range rt.Cfg.Secrets {
-		if s.ClientHeader == "" {
-			continue
+		if s.ClientHeader != "" {
+			headerSecretNames = append(headerSecretNames, name)
 		}
-		v := header.Get(s.ClientHeader)
+	}
+	sort.Strings(headerSecretNames)
+	var headerSecrets []string
+	for _, name := range headerSecretNames {
+		hdr := rt.Cfg.Secrets[name].ClientHeader
+		v := header.Get(hdr)
 		if v == "" {
-			return reject("rejected", "missing required header %s from the MCP client", s.ClientHeader)
+			return reject("rejected", "missing required header %s from the MCP client", hdr)
 		}
 		vals.Secrets[name] = v
+		headerSecrets = append(headerSecrets, v)
+	}
+
+	var key string
+	if t.cache != nil {
+		key = cacheKey(params, headerSecrets)
+		if cached, ok := t.cache.get(key); ok {
+			return cached
+		}
+	}
+	if ok, wait := rt.allow(callerFrom(ctx).Agent, t); !ok {
+		return reject("rate_limited", "rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
 	}
 	mask := func(s string) string {
 		for _, v := range vals.Secrets {
@@ -314,6 +327,9 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	}
 	if truncated {
 		res.Text += fmt.Sprintf("\n[response cut at %d bytes]", t.maxBytes)
+	}
+	if t.cache != nil && !res.IsError && res.Outcome == "ok" {
+		t.cache.set(key, res)
 	}
 	return res
 }

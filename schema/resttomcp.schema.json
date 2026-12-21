@@ -231,6 +231,17 @@
           "minimum": 0,
           "description": "Most calls allowed per hour for each tool. 0 or unset means no per-hour limit. In memory only; resets on restart.",
           "default": 0
+        },
+        "cache_ttl": {
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$",
+          "default": "0s",
+          "examples": [
+            "30s",
+            "5m",
+            "1h"
+          ],
+          "description": "How long to cache successful responses for each tool. A Go duration such as 30s or 5m. 0s or unset disables caching. In memory only (max 512 entries per tool); resets on restart."
         }
       }
     },
@@ -345,6 +356,17 @@
             "type": "integer",
             "minimum": 0,
             "description": "Most calls allowed per hour to this tool by all callers together; overrides defaults.requests_per_hour. 0 or unset means no per-hour limit. In memory only; resets on restart."
+          },
+          "cache_ttl": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$",
+            "examples": [
+              "30s",
+              "5m",
+              "1h",
+              "0s"
+            ],
+            "description": "Overrides defaults.cache_ttl for this tool. How long to cache successful responses in memory (max 512 entries per tool). Set to 0s to opt out of a non-zero default. Resets on restart."
           },
           "params": {
             "type": "object",

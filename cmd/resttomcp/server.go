@@ -12,9 +12,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// MCPServer builds the server one profile sees: only the tools that list the
-// profile are registered, so for anyone else they do not exist, and calling one
-// fails exactly like calling a name that was never defined.
 func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: rt.Cfg.Server.Name, Version: version},
 		&mcp.ServerOptions{Instructions: rt.Cfg.Instructions})
@@ -52,9 +49,6 @@ func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 	return s
 }
 
-// logDenied logs calls to tools this profile cannot use, then lets the call
-// carry on to the server, which answers it as an unknown tool. Only names that
-// exist in the config are logged, so callers can't write arbitrary text to the log.
 func (rt *Runtime) logDenied(profile string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -68,7 +62,6 @@ func (rt *Runtime) logDenied(profile string) mcp.Middleware {
 	}
 }
 
-// maxRequestBytes caps an incoming MCP request body.
 const maxRequestBytes = 1 << 20
 
 func baseURL(r *http.Request) string {
@@ -111,7 +104,7 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("Authorization"))
 		caller, ok := Caller{}, false
-		for _, t := range rt.tokens { // no early exit, so timing doesn't reveal which matched
+		for _, t := range rt.tokens {
 			if subtle.ConstantTimeCompare(got, []byte("Bearer "+t.token)) == 1 {
 				caller, ok = Caller{Agent: t.name, Profile: t.profile}, true
 			}
@@ -135,9 +128,6 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 	})
 }
 
-// clientName formats the client's self-reported name and version, or "" if it
-// sent none. Stateless HTTP only learns it from clients that send it with each
-// request, so the agent (token) label is the dependable identity.
 func clientName(c *mcp.Implementation) string {
 	switch {
 	case c == nil:
@@ -162,8 +152,6 @@ func isLoopback(addr string) bool {
 
 func needsToken(listen string) bool { return !isLoopback(listen) }
 
-// checkAuth refuses to listen beyond loopback with no token, unless the config
-// opted out with server.unsafe_no_auth.
 func checkAuth(listen string, haveTokens, unsafeNoAuth bool) error {
 	if needsToken(listen) && !haveTokens && !unsafeNoAuth {
 		return fmt.Errorf("listening on %s needs server.bearer_token, server.agents or server.clients; set one, listen on 127.0.0.1, or (if something else in front authenticates callers) set server.unsafe_no_auth: true", listen)

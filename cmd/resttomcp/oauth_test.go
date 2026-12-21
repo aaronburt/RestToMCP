@@ -73,13 +73,11 @@ func TestOAuthClientCredentials(t *testing.T) {
 	}
 	tok := body["access_token"].(string)
 
-	// Form-body credentials work too.
 	code, _ = tokenReq(t, srv.URL, url.Values{"grant_type": {"client_credentials"}, "client_id": {"abc123"}, "client_secret": {"s3cret"}}, "", "")
 	if code != 200 {
 		t.Fatalf("form creds: %d", code)
 	}
 
-	// The issued token reaches the MCP endpoint with the client's profile.
 	sess := session(t, srv.URL, tok)
 	tools, err := sess.ListTools(t.Context(), nil)
 	if err != nil {
@@ -89,7 +87,6 @@ func TestOAuthClientCredentials(t *testing.T) {
 		t.Fatalf("tools: %+v", tools.Tools)
 	}
 
-	// No token, a made-up token, and the secret itself are all refused.
 	for _, h := range []string{"", "Bearer nope", "Bearer s3cret"} {
 		req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader("{}"))
 		if h != "" {
@@ -104,13 +101,11 @@ func TestOAuthClientCredentials(t *testing.T) {
 		}
 	}
 
-	// Expired tokens stop working.
 	rt.oauth.now = func() time.Time { return time.Now().Add(2 * tokenTTL) }
 	if _, ok := rt.oauth.lookup(tok); ok {
 		t.Fatal("expired token accepted")
 	}
 
-	// Discovery documents point at the token endpoint.
 	resp, _ := http.Get(srv.URL + "/.well-known/oauth-authorization-server")
 	var meta map[string]any
 	json.NewDecoder(resp.Body).Decode(&meta)
@@ -167,11 +162,9 @@ func TestOAuthAuthorizationCode(t *testing.T) {
 			"redirect_uri": {"https://app.example/cb"}, "code_verifier": {ver}}, "abc123", "s3cret")
 	}
 
-	// Unregistered redirect URIs are never redirected to.
 	if resp := authorize("https://evil.example/cb", nil); resp.StatusCode != 400 {
 		t.Fatalf("bad redirect: %d", resp.StatusCode)
 	}
-	// Plain PKCE is refused.
 	if resp := authorize("https://app.example/cb", url.Values{"code_challenge": {challenge}, "code_challenge_method": {"plain"}}); !strings.Contains(resp.Header.Get("Location"), "error=invalid_request") {
 		t.Fatalf("plain pkce: %s", resp.Header.Get("Location"))
 	}
@@ -181,7 +174,7 @@ func TestOAuthAuthorizationCode(t *testing.T) {
 	if c, body := exchange(code, "wrong"); c != 400 || body["error"] != "invalid_grant" {
 		t.Fatalf("wrong verifier: %d %v", c, body)
 	}
-	if c, _ := exchange(code, verifier); c != 400 { // burned by the failed attempt
+	if c, _ := exchange(code, verifier); c != 400 {
 		t.Fatalf("code reused: %d", c)
 	}
 	code = getCode(pk)
@@ -192,7 +185,6 @@ func TestOAuthAuthorizationCode(t *testing.T) {
 	if c, _ := exchange(code, verifier); c != 400 {
 		t.Fatalf("replay: %d", c)
 	}
-	// Without PKCE it still works, but the secret is required.
 	code = getCode(nil)
 	if c, _ := tokenReq(t, srv.URL, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://app.example/cb"}}, "abc123", "bad"); c != 401 {
 		t.Fatalf("bad secret: %d", c)

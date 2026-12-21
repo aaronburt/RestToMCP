@@ -226,6 +226,16 @@ tools:
 
 An agent's limits are checked together with the tool's, and a call turned away by either uses up neither, so one noisy agent can't drain a tool's budget for everyone else. Incoming MCP requests are capped at 1 MiB.
 
+## Caching
+
+To save quota on free or rate-limited APIs, set `cache_ttl` (a Go duration such as `30s`, `5m`, or `1h`) under `defaults` or on individual tools. Caching is off by default (`0s`); set `cache_ttl: 0s` on a tool to opt out of a non-zero default.
+
+- Only successful (`ok`) responses are cached; errors and non-2xx replies are not.
+- Cache hits return without calling the upstream API, do not consume tool or agent rate-limit budgets, and add `"cached": true` to the `tool_call` log line.
+- Cached responses live in memory only (capped at 512 entries per tool; expired entries are swept first, then the earliest-expiring entry is evicted) and reset on restart or encrypted-config reload.
+- When `client_header` secrets are configured, their values are hashed into the cache key (SHA-256) so callers with different headers never share cached responses.
+- `cache_ttl` can be set on any HTTP method when explicitly desired (for example, read-only `POST` search endpoints).
+
 ## Config schema
 
 [`schema/resttomcp.schema.json`](schema/resttomcp.schema.json) is a JSON Schema listing every option with its description and default. Editors with the YAML language server (VS Code's YAML extension and others) use it for completion and checking when the config starts with:

@@ -47,14 +47,14 @@ func TestEncryptRoundTripAndTamper(t *testing.T) {
 	if bytes.Contains(blob, []byte("hello")) {
 		t.Error("plaintext visible in the file")
 	}
-	pt, v, err := Decrypt([][]byte{k2, k1}, blob) // second key opens it, as in rotation
+	pt, v, err := Decrypt([][]byte{k2, k1}, blob)
 	if err != nil || string(pt) != "hello" || v != 7 {
 		t.Fatalf("got %q %d %v", pt, v, err)
 	}
 	if _, _, err := Decrypt([][]byte{k2}, blob); err == nil {
 		t.Error("opened with the wrong key")
 	}
-	for _, i := range []int{3, len(encMagic) + 7, encHeaderLength + 1, len(blob) - 1} { // magic, version, ciphertext, tag
+	for _, i := range []int{3, len(encMagic) + 7, encHeaderLength + 1, len(blob) - 1} {
 		bad := append([]byte(nil), blob...)
 		bad[i] ^= 1
 		if _, _, err := Decrypt([][]byte{k1}, bad); err == nil {
@@ -100,8 +100,6 @@ func mustKeyStr(t *testing.T) string {
 	return s
 }
 
-// A server started from a URL picks up a newer config live, ignores an older or
-// forged one, and keeps serving the last good config throughout.
 func TestLiveReloadFromURL(t *testing.T) {
 	keyStr := mustKeyStr(t)
 	key, _ := parseKey(keyStr)
@@ -179,7 +177,7 @@ func TestEncryptCommandChecksConfigAndWritesFile(t *testing.T) {
 	if err := runEncrypt(in, out, 3, env); err != nil {
 		t.Fatal(err)
 	}
-	src, err := newEncSource(out, env) // a local .enc file works as --config too
+	src, err := newEncSource(out, env)
 	if err != nil {
 		t.Fatal(err)
 	}
