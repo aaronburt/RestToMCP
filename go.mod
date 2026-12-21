@@ -1,4 +1,4 @@
-module github.com/aaronburt/resttomcp
+module github.com/aaronburt/rest-to-mcp
 
 go 1.26.0
 
