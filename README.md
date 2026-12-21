@@ -237,6 +237,8 @@ tools:
 
 An agent's limits are checked together with the tool's, and a call turned away by either uses up neither, so one noisy agent can't drain a tool's budget for everyone else. Incoming MCP requests are capped at 1 MiB.
 
+> **Single-instance in-memory state.** Rate-limit counters, response caches, issued OAuth tokens, and authorization codes are stored in memory per process and reset on restart or encrypted-config reload. Across multiple replicas (for example, Cloud Run autoscaling), rate limits apply per instance and OAuth tokens issued by one instance are not recognized by another. On Cloud Run, set `--max-instances=1` if you use `server.clients` (OAuth) or need strict global rate limits.
+
 ## Retries
 
 Retries are off by default (`0`). Set `retries: N` under `defaults` or per tool to retry `GET` requests up to `N` times on HTTP `429`/`502`/`503`/`504` or network errors, honoring `Retry-After` (capped at `5s`) with exponential backoff (`200ms` base) within the tool's `timeout`. Set `retries: 0` on a tool to opt out of a non-zero default. Explicit `retries > 0` is rejected on non-`GET` tools (`defaults.retries` is ignored on them).

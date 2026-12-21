@@ -8,12 +8,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const tokenTTL = time.Hour
@@ -21,8 +26,12 @@ const tokenTTL = time.Hour
 const codeTTL = time.Minute
 
 const (
-	maxOAuthTokens = 10000
-	maxOAuthCodes  = 1000
+	maxOAuthTokens    = 10000
+	maxOAuthCodes     = 1000
+	maxOAuthFailKeys  = 4096
+	oauthFailBurst    = 10
+	oauthFailInterval = 6 * time.Second
+	oauthFailIdleTTL  = 10 * time.Minute
 )
 
 type oauthClient struct {
@@ -42,12 +51,18 @@ type issued struct {
 	expires time.Time
 }
 
+type failBucket struct {
+	lim  *rate.Limiter
+	last time.Time
+}
+
 type oauthStore struct {
 	publicURL string
 	clients   []oauthClient
 	mu        sync.Mutex
 	tokens    map[[32]byte]issued
 	codes     map[[32]byte]authCode
+	fails     map[string]*failBucket
 	now       func() time.Time
 }
 
@@ -56,6 +71,7 @@ func newOAuthStore(c *Config) (*oauthStore, error) {
 		publicURL: c.Server.PublicURL,
 		tokens:    map[[32]byte]issued{},
 		codes:     map[[32]byte]authCode{},
+		fails:     map[string]*failBucket{},
 		now:       time.Now,
 	}
 	names := make([]string, 0, len(c.Server.Clients))
@@ -159,6 +175,65 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": code})
 }
 
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (s *oauthStore) tokenRetryAfter(ip string) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.fails[ip]
+	if !ok {
+		return 0
+	}
+	now := s.now()
+	res := b.lim.ReserveN(now, 1)
+	delay := res.DelayFrom(now)
+	res.CancelAt(now)
+	return delay
+}
+
+func (s *oauthStore) recordTokenFail(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fails == nil {
+		s.fails = map[string]*failBucket{}
+	}
+	now := s.now()
+	b, ok := s.fails[ip]
+	if !ok {
+		if len(s.fails) >= maxOAuthFailKeys {
+			for k, v := range s.fails {
+				if now.Sub(v.last) > oauthFailIdleTTL {
+					delete(s.fails, k)
+				}
+			}
+			if len(s.fails) >= maxOAuthFailKeys {
+				var oldestKey string
+				var oldestTime time.Time
+				first := true
+				for k, v := range s.fails {
+					if first || v.last.Before(oldestTime) {
+						oldestKey, oldestTime, first = k, v.last, false
+					}
+				}
+				delete(s.fails, oldestKey)
+			}
+		}
+		b = &failBucket{
+			lim:  rate.NewLimiter(rate.Every(oauthFailInterval), oauthFailBurst),
+			last: now,
+		}
+		s.fails[ip] = b
+	}
+	b.last = now
+	b.lim.AllowN(now, 1)
+}
+
 func (s *oauthStore) handleToken(rt *Runtime) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -176,12 +251,22 @@ func (s *oauthStore) handleToken(rt *Runtime) http.HandlerFunc {
 			oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
 			return
 		}
+		ip := clientIP(r)
+		if wait := s.tokenRetryAfter(ip); wait > 0 {
+			rt.Metrics.RecordAuthRejected(r.URL.Path)
+			rt.Log.AuthRejected(r)
+			secs := max(1, int(math.Ceil(wait.Seconds())))
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
+			return
+		}
 		id, secret, basic := r.BasicAuth()
 		if !basic {
 			id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 		}
 		c, ok := s.authenticate(id, secret)
 		if !ok {
+			s.recordTokenFail(ip)
 			rt.Metrics.RecordAuthRejected(r.URL.Path)
 			rt.Log.AuthRejected(r)
 			oauthError(w, http.StatusUnauthorized, "invalid_client")

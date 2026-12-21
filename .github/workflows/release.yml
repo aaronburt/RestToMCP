@@ -62,7 +62,7 @@ jobs:
       # Always runs, because the vulnerability database changes even when the
       # code does not. Fails the whole release if a reachable vulnerability is
       # found in the code, its dependencies or the Go standard library.
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   version:
     needs: test
