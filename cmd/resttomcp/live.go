@@ -18,6 +18,7 @@ type Live struct {
 
 func NewLive(rt *Runtime, src *encSource, version uint64) *Live {
 	l := &Live{src: src, version: version}
+	rt.Metrics.SetConfigVersion(version)
 	l.set(rt)
 	return l
 }
@@ -74,6 +75,10 @@ func (l *Live) Reload() {
 		return
 	}
 	rt.Log = cur.Log
+	if rt.Metrics != nil && cur.Metrics != nil {
+		rt.Metrics = cur.Metrics
+	}
+	rt.Metrics.SetConfigVersion(version)
 	warnHidden(cfg)
 	l.set(rt)
 	log.Printf("config reloaded: version %d -> %d, %d tool(s) now live", l.version, version, len(rt.Tools))

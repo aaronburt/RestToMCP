@@ -11,6 +11,8 @@ server:
   public_url: https://mcp.example.com
   bearer_token:
     env: MCP_TOKEN            # profile "default"
+  metrics_token:
+    env: METRICS_TOKEN        # optional; enables authenticated GET /metrics
   agents:
     claude-desktop:
       env: TOKEN_CLAUDE_DESKTOP

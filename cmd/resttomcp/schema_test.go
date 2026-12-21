@@ -171,7 +171,7 @@ func TestSchemaCoversEveryConfigKey(t *testing.T) {
 		for k := range props {
 			have = append(have, k)
 		}
-		if path == "config.server.bearer_token" || path == "config.server.agents.*" || path == "config.server.clients.*.client_secret" {
+		if path == "config.server.bearer_token" || path == "config.server.metrics_token" || path == "config.server.agents.*" || path == "config.server.clients.*.client_secret" {
 			want = slices.DeleteFunc(want, func(k string) bool { return k == "client_header" })
 		}
 		sort.Strings(want)

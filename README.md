@@ -126,6 +126,17 @@ To tell agents apart, give each its own token under `server.agents`. The key is 
 
 `client` is the name and version the MCP client reports about itself. Not every client sends it, and it can be faked, so rely on `agent`.
 
+## Metrics
+
+Prometheus metrics are **off by default**. To enable `GET /metrics`, set a dedicated bearer token under `server.metrics_token` (`env` or `file`):
+
+```yaml
+server:
+  metrics_token: { env: METRICS_TOKEN }
+```
+
+Scrapers must send `Authorization: Bearer <token>` (MCP/agent tokens are rejected). Exposes `resttomcp_calls_total`, `resttomcp_call_duration_seconds`, `resttomcp_retries_total`, `resttomcp_auth_rejected_total`, `resttomcp_tool_denied_total`, `resttomcp_cache_entries`, `resttomcp_oauth_tokens`, and `resttomcp_config_version`. On Cloud Run, pair with the Managed Service for Prometheus sidecar or use Cloud Logging log-based metrics.
+
 ## Client ID and secret
 
 Some MCP clients, such as Claude custom connectors, ask for an OAuth client ID and client secret instead of a bearer token. Define them under `server.clients`:

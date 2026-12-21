@@ -27,6 +27,8 @@ type Runtime struct {
 	staticSecrets     []string
 	oauth             *oauthStore
 	tokens            []agentToken
+	metricsToken      string
+	Metrics           *Metrics
 	agentLimits       map[string][]*rate.Limiter
 	Log               *RequestLog
 	Tools             map[string]*Tool
@@ -84,6 +86,17 @@ func NewRuntime(c *Config) (*Runtime, error) {
 			return nil, fmt.Errorf("server.bearer_token is empty")
 		}
 		rt.tokens = append(rt.tokens, agentToken{name: "default", profile: DefaultProfile, token: v})
+	}
+	if c.Server.MetricsToken != nil {
+		v, err := c.Server.MetricsToken.resolve()
+		if err != nil {
+			return nil, fmt.Errorf("server.metrics_token: %w", err)
+		}
+		if v == "" {
+			return nil, fmt.Errorf("server.metrics_token is empty")
+		}
+		rt.metricsToken = v
+		rt.Metrics = newMetrics()
 	}
 	names := make([]string, 0, len(c.Server.Agents))
 	for name := range c.Server.Agents {
@@ -166,6 +179,9 @@ func NewRuntime(c *Config) (*Runtime, error) {
 	sort.Strings(rt.headerSecretNames)
 	for _, t := range rt.tokens {
 		static = append(static, t.token)
+	}
+	if rt.metricsToken != "" {
+		static = append(static, rt.metricsToken)
 	}
 	if rt.oauth != nil {
 		for _, cl := range rt.oauth.clients {
@@ -298,6 +314,7 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 			if !canRetry || !sleepRetry(ctx, retryWait(attempt, "")) {
 				return fail("upstream request failed: %s", mask(errReason(err)))
 			}
+			rt.Metrics.RecordRetry(t.Cfg.Name, 0)
 			continue
 		}
 		if canRetry && isRetryableStatus(resp.StatusCode) {
@@ -306,6 +323,7 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
 				if sleepRetry(ctx, wait) {
+					rt.Metrics.RecordRetry(t.Cfg.Name, resp.StatusCode)
 					continue
 				}
 				return fail("upstream request timed out after %s", t.timeout)
