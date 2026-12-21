@@ -208,3 +208,77 @@ func TestClassifyContentType(t *testing.T) {
 		}
 	}
 }
+
+func TestEscapePathSegment(t *testing.T) {
+	if got := escapePathSegment(".."); got != "%2E%2E" {
+		t.Fatalf(".. -> %q, want %%2E%%2E", got)
+	}
+	if got := escapePathSegment("."); got != "%2E" {
+		t.Fatalf(". -> %q, want %%2E", got)
+	}
+	if got := escapePathSegment("report.pdf"); got != "report.pdf" {
+		t.Fatalf("report.pdf -> %q, want report.pdf", got)
+	}
+	if got := escapePathSegment("a/b"); got != "a%2Fb" {
+		t.Fatalf("a/b -> %q, want a%%2Fb", got)
+	}
+
+	tl := &Tool{Cfg: &ToolCfg{Request: RequestCfg{Method: "GET", URL: "https://api.example.com/users/{{ params.id }}"}}}
+	req, err := tl.buildRequest(context.Background(), &Values{Params: map[string]any{"id": ".."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := req.URL.EscapedPath(); got != "/users/%2E%2E" {
+		t.Fatalf("EscapedPath() = %q, want /users/%%2E%%2E", got)
+	}
+}
+
+func TestPickPreservesLargeInteger(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":{"id":9007199254740993}}`))
+	}))
+	defer up.Close()
+	cfg := "version: 1\ntools:\n  - name: item\n    description: d\n    request: { method: GET, url: '" + up.URL + "/item' }\n    response: { pick: data }\n"
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(p, []byte(cfg), 0o644)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := call(rt, rt.Tools["item"], `{}`)
+	if res.IsError || res.Text != `{"id":9007199254740993}` {
+		t.Fatalf("got %+v, want exact large integer", res)
+	}
+	if got, ok := res.Structured["id"].(json.Number); !ok || got.String() != "9007199254740993" {
+		t.Fatalf("structured id = %#v (%T), want json.Number(9007199254740993)", res.Structured["id"], res.Structured["id"])
+	}
+}
+
+func TestValidationConstraints(t *testing.T) {
+	base := "version: 1\ntools:\n  - name: t\n    description: d\n"
+	req := "    request: { method: GET, url: 'https://api.example.com/x' }\n"
+	for name, cfg := range map[string]string{
+		"bad secret name":       "version: 1\nsecrets:\n  api-key: { env: K }\ntools:\n  - name: t\n    description: d\n" + req,
+		"bad param name":        base + "    params: { bad-name: { type: string } }\n" + req,
+		"min_length > max":      base + "    params: { s: { type: string, min_length: 5, max_length: 2 } }\n" + req,
+		"negative min_length":   base + "    params: { s: { type: string, min_length: -1 } }\n" + req,
+		"min > max":             base + "    params: { n: { type: integer, min: 10, max: 2 } }\n" + req,
+		"enum on integer":       base + "    params: { n: { type: integer, enum: [a] } }\n" + req,
+		"min on string":         base + "    params: { s: { type: string, min: 1 } }\n" + req,
+		"min_length on boolean": base + "    params: { b: { type: boolean, min_length: 1 } }\n" + req,
+		"templated query host":  base + "    params: { h: { type: string } }\n    request: { method: GET, url: 'https://{{ params.h }}?a=1' }\n",
+		"templated userinfo":    base + "    params: { u: { type: string } }\n    request: { method: GET, url: 'https://{{ params.u }}@api.example.com/x' }\n",
+		"invalid url port":      base + "    request: { method: GET, url: 'https://api.example.com:bad/x' }\n",
+	} {
+		p := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(p, []byte(cfg), 0o644)
+		if _, err := LoadConfig(p); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

@@ -108,6 +108,7 @@ type ResponseCfg struct {
 var toolNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var agentNameRe = toolNameRe
 var profileNameRe = toolNameRe
+var templateNameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -163,6 +164,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("defaults: cache_ttl cannot be negative")
 	}
 	for name, s := range c.Secrets {
+		if !templateNameRe.MatchString(name) {
+			return fmt.Errorf("secret %q: name must contain only letters, digits or _", name)
+		}
 		if err := s.check(); err != nil {
 			return fmt.Errorf("secret %s: %w", name, err)
 		}
@@ -320,6 +324,9 @@ func (t *ToolCfg) validate(c *Config) error {
 		return fmt.Errorf("cache_ttl cannot be negative")
 	}
 	for name, p := range t.Params {
+		if !templateNameRe.MatchString(name) {
+			return fmt.Errorf("param %q: name must contain only letters, digits or _", name)
+		}
 		if p == nil {
 			return fmt.Errorf("param %s is empty", name)
 		}
@@ -344,9 +351,16 @@ func (t *ToolCfg) validate(c *Config) error {
 	if !ok {
 		return fmt.Errorf("request.url must start with http:// or https://")
 	}
-	host, _, _ := strings.Cut(rest, "/")
-	if host == "" || strings.Contains(host, "{{") {
+	authority := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+	}
+	if authority == "" || strings.Contains(authority, "{{") {
 		return fmt.Errorf("request.url host must be written out, not templated")
+	}
+	pu, err := url.Parse(phRe.ReplaceAllString(r.URL, "ph"))
+	if err != nil || pu.Host == "" {
+		return fmt.Errorf("request.url is not a valid URL")
 	}
 	var all []string
 	all = append(all, r.URL)
@@ -380,10 +394,29 @@ func (p *ParamCfg) validate() error {
 	default:
 		return fmt.Errorf("type must be string, integer, number or boolean")
 	}
-	if p.Pattern != "" {
-		if p.Type != "string" {
-			return fmt.Errorf("pattern only applies to strings")
+	if p.Type != "string" {
+		if p.Pattern != "" || len(p.Enum) > 0 || p.MinLength != nil || p.MaxLength != nil {
+			return fmt.Errorf("pattern, enum, min_length and max_length only apply to strings")
 		}
+	}
+	if p.Type != "integer" && p.Type != "number" {
+		if p.Min != nil || p.Max != nil {
+			return fmt.Errorf("min and max only apply to integers and numbers")
+		}
+	}
+	if p.MinLength != nil && *p.MinLength < 0 {
+		return fmt.Errorf("min_length cannot be negative")
+	}
+	if p.MaxLength != nil && *p.MaxLength < 0 {
+		return fmt.Errorf("max_length cannot be negative")
+	}
+	if p.MinLength != nil && p.MaxLength != nil && *p.MinLength > *p.MaxLength {
+		return fmt.Errorf("min_length cannot be greater than max_length")
+	}
+	if p.Min != nil && p.Max != nil && *p.Min > *p.Max {
+		return fmt.Errorf("min cannot be greater than max")
+	}
+	if p.Pattern != "" {
 		re, err := regexp.Compile(p.Pattern)
 		if err != nil {
 			return fmt.Errorf("bad pattern: %w", err)

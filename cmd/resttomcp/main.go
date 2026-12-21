@@ -46,6 +46,10 @@ func main() {
 	out := fs.String("out", "tools.enc", "encrypt: where to write the encrypted config")
 	ver := fs.Uint64("version", 0, "encrypt: version to publish as (default: the current time, so it only grows)")
 	fs.Parse(os.Args[2:])
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument(s): %s\n\n%s\n", strings.Join(fs.Args(), " "), usage)
+		os.Exit(2)
+	}
 
 	switch os.Args[1] {
 	case "keygen":
