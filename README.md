@@ -239,6 +239,38 @@ An agent's limits are checked together with the tool's, and a call turned away b
 
 > **Single-instance in-memory state.** Rate-limit counters, response caches, issued OAuth tokens, and authorization codes are stored in memory per process and reset on restart or encrypted-config reload. Across multiple replicas (for example, Cloud Run autoscaling), rate limits apply per instance and OAuth tokens issued by one instance are not recognized by another. On Cloud Run, set `--max-instances=1` if you use `server.clients` (OAuth) or need strict global rate limits.
 
+## Tool hints
+
+Each tool tells MCP clients how risky it is, so a client can ask the user before running something that changes data. The hints come from `request.method`:
+
+| Method | read-only | destructive | idempotent |
+| --- | --- | --- | --- |
+| `GET` | yes | no | yes |
+| `PUT`, `DELETE` | no | yes | yes |
+| `POST`, `PATCH` | no | yes | no |
+
+Every tool is also marked `open_world` (it calls an outside API). Override any of these per tool with a `hints:` block:
+
+```yaml
+tools:
+  - name: search_orders
+    description: Find orders with a long filter that has to go in a POST body.
+    hints:
+      read_only: true
+    request:
+      method: POST
+      url: https://api.example.com/v1/orders/search
+  - name: add_note
+    description: Append a note to an order.
+    hints:
+      destructive: false
+    request:
+      method: POST
+      url: https://api.example.com/v1/orders/notes
+```
+
+`read_only` is only allowed on `GET` and `POST` tools and can't be combined with `destructive: true`. Hints are advisory: clients decide what to do with them, and RestToMCP does not block calls because of them. Use `profiles` to actually restrict who can call a tool.
+
 ## Retries
 
 Retries are off by default (`0`). Set `retries: N` under `defaults` or per tool to retry `GET` requests up to `N` times on HTTP `429`/`502`/`503`/`504` or network errors, honoring `Retry-After` (capped at `5s`) with exponential backoff (`200ms` base) within the tool's `timeout`. Set `retries: 0` on a tool to opt out of a non-zero default. Explicit `retries > 0` is rejected on non-`GET` tools (`defaults.retries` is ignored on them).

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -76,9 +77,19 @@ type ToolCfg struct {
 	RequestsPerHour   *int                 `yaml:"requests_per_hour"`
 	CacheTTL          *time.Duration       `yaml:"cache_ttl"`
 	Retries           *int                 `yaml:"retries"`
+	Hints             HintsCfg             `yaml:"hints"`
 	Params            map[string]*ParamCfg `yaml:"params"`
 	Request           RequestCfg           `yaml:"request"`
 	Response          ResponseCfg          `yaml:"response"`
+}
+
+// HintsCfg overrides the MCP tool annotations that are otherwise derived from
+// the request method. Clients use them to decide when to ask the user first.
+type HintsCfg struct {
+	ReadOnly    *bool `yaml:"read_only"`
+	Destructive *bool `yaml:"destructive"`
+	Idempotent  *bool `yaml:"idempotent"`
+	OpenWorld   *bool `yaml:"open_world"`
 }
 
 type ParamCfg struct {
@@ -358,6 +369,14 @@ func (t *ToolCfg) validate(c *Config) error {
 	default:
 		return fmt.Errorf("request.method must be GET, POST, PUT, PATCH or DELETE")
 	}
+	if t.Hints.ReadOnly != nil && *t.Hints.ReadOnly {
+		if r.Method != "GET" && r.Method != "POST" {
+			return fmt.Errorf("hints.read_only is only allowed on GET and POST tools")
+		}
+		if t.Hints.Destructive != nil && *t.Hints.Destructive {
+			return fmt.Errorf("hints.read_only and hints.destructive cannot both be true")
+		}
+	}
 	if t.Retries != nil && *t.Retries > 0 && r.Method != "GET" {
 		return fmt.Errorf("retries only applies to GET requests")
 	}
@@ -463,5 +482,36 @@ func collectStrings(v any, out *[]string) {
 		for _, e := range x {
 			collectStrings(e, out)
 		}
+	}
+}
+
+// annotations builds the MCP tool hints. Defaults come from the request
+// method: GET is read-only, PUT and DELETE are destructive but idempotent,
+// POST and PATCH are destructive and not idempotent (the MCP default). Any
+// field set under `hints:` wins. Every tool talks to an external API, so
+// open_world defaults to true.
+func (t *ToolCfg) annotations() *mcp.ToolAnnotations {
+	h := t.Hints
+	readOnly := t.Request.Method == "GET"
+	idempotent := t.Request.Method == "GET" || t.Request.Method == "PUT" || t.Request.Method == "DELETE"
+	if h.ReadOnly != nil {
+		readOnly = *h.ReadOnly
+	}
+	if h.Idempotent != nil {
+		idempotent = *h.Idempotent
+	}
+	destructive := !readOnly
+	if h.Destructive != nil {
+		destructive = *h.Destructive && !readOnly
+	}
+	openWorld := true
+	if h.OpenWorld != nil {
+		openWorld = *h.OpenWorld
+	}
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    readOnly,
+		DestructiveHint: &destructive,
+		IdempotentHint:  idempotent,
+		OpenWorldHint:   &openWorld,
 	}
 }
