@@ -62,6 +62,7 @@ type Defaults struct {
 	RequestsPerMinute int           `yaml:"requests_per_minute"`
 	RequestsPerHour   int           `yaml:"requests_per_hour"`
 	CacheTTL          time.Duration `yaml:"cache_ttl"`
+	Retries           int           `yaml:"retries"`
 }
 
 type ToolCfg struct {
@@ -73,6 +74,7 @@ type ToolCfg struct {
 	RequestsPerMinute *int                 `yaml:"requests_per_minute"`
 	RequestsPerHour   *int                 `yaml:"requests_per_hour"`
 	CacheTTL          *time.Duration       `yaml:"cache_ttl"`
+	Retries           *int                 `yaml:"retries"`
 	Params            map[string]*ParamCfg `yaml:"params"`
 	Request           RequestCfg           `yaml:"request"`
 	Response          ResponseCfg          `yaml:"response"`
@@ -162,6 +164,9 @@ func (c *Config) validate() error {
 	}
 	if c.Defaults.CacheTTL < 0 {
 		return fmt.Errorf("defaults: cache_ttl cannot be negative")
+	}
+	if c.Defaults.Retries < 0 {
+		return fmt.Errorf("defaults: retries cannot be negative")
 	}
 	for name, s := range c.Secrets {
 		if !templateNameRe.MatchString(name) {
@@ -323,6 +328,9 @@ func (t *ToolCfg) validate(c *Config) error {
 	if t.CacheTTL != nil && *t.CacheTTL < 0 {
 		return fmt.Errorf("cache_ttl cannot be negative")
 	}
+	if t.Retries != nil && *t.Retries < 0 {
+		return fmt.Errorf("retries cannot be negative")
+	}
 	for name, p := range t.Params {
 		if !templateNameRe.MatchString(name) {
 			return fmt.Errorf("param %q: name must contain only letters, digits or _", name)
@@ -340,6 +348,9 @@ func (t *ToolCfg) validate(c *Config) error {
 	case "GET", "POST", "PUT", "PATCH", "DELETE":
 	default:
 		return fmt.Errorf("request.method must be GET, POST, PUT, PATCH or DELETE")
+	}
+	if t.Retries != nil && *t.Retries > 0 && r.Method != "GET" {
+		return fmt.Errorf("retries only applies to GET requests")
 	}
 	if len(r.Body) > 0 && r.Method == "GET" {
 		return fmt.Errorf("a GET request cannot have a body")

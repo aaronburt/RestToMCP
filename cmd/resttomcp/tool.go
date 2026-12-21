@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type Tool struct {
 	Cfg      *ToolCfg
 	maxBytes int
 	timeout  time.Duration
+	retries  int
 	minute   *rate.Limiter
 	hour     *rate.Limiter
 	cache    *responseCache
@@ -143,6 +145,14 @@ func NewRuntime(c *Config) (*Runtime, error) {
 			cacheTTL = *tc.CacheTTL
 		}
 		t.cache = newResponseCache(cacheTTL)
+		retries := c.Defaults.Retries
+		if tc.Retries != nil {
+			retries = *tc.Retries
+		}
+		if tc.Request.Method != http.MethodGet {
+			retries = 0
+		}
+		t.retries = retries
 		rt.Tools[tc.Name] = t
 	}
 	var static []string
@@ -271,12 +281,37 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 
 	client := *rt.Client
 	client.CheckRedirect = checkRedirect(req.URL.Host, req.URL.Scheme)
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return fail("upstream request timed out after %s", t.timeout)
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			req, err = t.buildRequest(ctx, vals)
+			if err != nil {
+				return fail("%s", mask(err.Error()))
+			}
 		}
-		return fail("upstream request failed: %s", mask(errReason(err)))
+		resp, err = client.Do(req)
+		canRetry := attempt < t.retries
+		if err != nil {
+			if ctx.Err() != nil {
+				return fail("upstream request timed out after %s", t.timeout)
+			}
+			if !canRetry || !sleepRetry(ctx, retryWait(attempt, "")) {
+				return fail("upstream request failed: %s", mask(errReason(err)))
+			}
+			continue
+		}
+		if canRetry && isRetryableStatus(resp.StatusCode) {
+			wait := retryWait(attempt, resp.Header.Get("Retry-After"))
+			if deadline, ok := ctx.Deadline(); !ok || !time.Now().Add(wait).After(deadline) {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				if sleepRetry(ctx, wait) {
+					continue
+				}
+				return fail("upstream request timed out after %s", t.timeout)
+			}
+		}
+		break
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(t.maxBytes)+1))
@@ -466,4 +501,62 @@ func classifyContentType(ct string) (isJSON, allowed bool) {
 		return true, true
 	}
 	return false, strings.HasPrefix(mediaType, "text/")
+}
+
+const (
+	retryBaseDelay = 200 * time.Millisecond
+	retryMaxDelay  = 5 * time.Second
+)
+
+func isRetryableStatus(status int) bool {
+	switch status {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+func retryWait(attempt int, retryAfter string) time.Duration {
+	if d, ok := parseRetryAfter(retryAfter, time.Now()); ok {
+		if d > retryMaxDelay {
+			return retryMaxDelay
+		}
+		if d < 0 {
+			return 0
+		}
+		return d
+	}
+	d := retryBaseDelay << min(attempt, 5)
+	if d > retryMaxDelay {
+		return retryMaxDelay
+	}
+	return d
+}
+
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return t.Sub(now), true
+	}
+	return 0, false
+}
+
+func sleepRetry(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
