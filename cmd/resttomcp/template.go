@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -44,6 +45,20 @@ func (v *Values) render(s string, escape func(string) string) (out string, ok bo
 		return val
 	})
 	return out, ok
+}
+
+// renderURL fills in a request.url template. Values are escaped for where they
+// land: as a path segment before the first "?", as a query component after it.
+// Path escaping leaves "&", "=" and "+" alone, so without the second mode a
+// param in an inline query string could add or override query parameters.
+func (v *Values) renderURL(s string) string {
+	path, query, hasQuery := strings.Cut(s, "?")
+	out, _ := v.render(path, escapePathSegment)
+	if hasQuery {
+		q, _ := v.render(query, url.QueryEscape)
+		out += "?" + q
+	}
+	return out
 }
 
 func (v *Values) renderBody(x any) (any, bool) {

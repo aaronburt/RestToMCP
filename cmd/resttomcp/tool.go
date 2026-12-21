@@ -371,8 +371,8 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 				}
 				data = picked
 			}
-			out, _ := json.Marshal(data)
-			res.Text = mask(string(out))
+			out := marshalPlain(data)
+			res.Text = mask(out)
 			var m map[string]any
 			if decodeJSON([]byte(res.Text), &m) == nil {
 				res.Structured = m
@@ -386,6 +386,19 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 		t.cache.set(key, res)
 	}
 	return res
+}
+
+// marshalPlain encodes v as JSON without escaping <, > and &. The default
+// escaping would turn a secret such as "a<b" into "a\u003cb", which the
+// masker (matching the plain value) would no longer find.
+func marshalPlain(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 func decodeJSON(b []byte, dst any) error {
@@ -423,7 +436,7 @@ func pick(data any, path string) (any, bool) {
 
 func (t *Tool) buildRequest(ctx context.Context, v *Values) (*http.Request, error) {
 	r := t.Cfg.Request
-	u, _ := v.render(r.URL, escapePathSegment)
+	u := v.renderURL(r.URL)
 	pu, err := url.Parse(u)
 	if err != nil {
 		return nil, fmt.Errorf("bad request url")
