@@ -4,3 +4,4 @@
 *.test
 tools.yaml*
 .env
+*.key

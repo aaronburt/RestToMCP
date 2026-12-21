@@ -37,12 +37,13 @@ Copy [`.env.example`](.env.example) to `.env` for the token and the logging sett
 Hosts such as Cloud Run have no persistent disk, and each instance has its own temporary one. For those, publish the config **encrypted** and point `--config` at it. The server holds only the key, so the key never appears in the config.
 
 ```sh
-resttomcp keygen                                   # prints a new 32-byte key
-export RESTTOMCP_SERVERLESS_KEY=<that key>
 resttomcp encrypt --config tools.yaml --out tools.enc
 # upload tools.enc to a bucket or any HTTPS URL, then:
+export RESTTOMCP_SERVERLESS_KEY=$(cat tools.key)
 resttomcp serve --config https://storage.googleapis.com/my-bucket/tools.enc
 ```
+
+`encrypt` needs a key. It uses `RESTTOMCP_SERVERLESS_KEY` if that is set. Otherwise it reads `--key-file` (default `tools.key`), and if that file doesn't exist yet it makes a new key and saves it there (mode 0600, never overwritten). So the first run creates the key and every later run reuses it, which keeps the server's key valid. Keep `tools.key` out of git (`*.key` is in `.gitignore`) and store its contents in Secret Manager or similar. `resttomcp keygen` still prints a key if you'd rather make one yourself.
 
 `--config` can be an `https://` URL (`http://` only for localhost) or a local `.enc` file. The file is AES-256-GCM encrypted, so it only opens with the key: a file that decrypts was made by someone holding the key, and nobody else can read or alter it. `encrypt` refuses a config the server would reject.
 

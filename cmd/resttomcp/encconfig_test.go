@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -185,11 +186,11 @@ func TestEncryptCommandChecksConfigAndWritesFile(t *testing.T) {
 	env := func(k string) string { return map[string]string{envKey: keyStr}[k] }
 	in, out := filepath.Join(dir, "tools.yaml"), filepath.Join(dir, "tools.enc")
 	os.WriteFile(in, []byte("version: 2\n"), 0o600)
-	if err := runEncrypt(in, out, 0, env); err == nil {
+	if err := runEncrypt(in, out, "", 0, env); err == nil {
 		t.Error("invalid config was encrypted")
 	}
 	os.WriteFile(in, testYAML("a"), 0o600)
-	if err := runEncrypt(in, out, 3, env); err != nil {
+	if err := runEncrypt(in, out, "", 3, env); err != nil {
 		t.Fatal(err)
 	}
 	src, err := newEncSource(out, env)
@@ -198,5 +199,64 @@ func TestEncryptCommandChecksConfigAndWritesFile(t *testing.T) {
 	}
 	if pt, v, err := src.Fetch(); err != nil || v != 3 || !bytes.Contains(pt, []byte("name: a")) {
 		t.Fatalf("%q %d %v", pt, v, err)
+	}
+}
+
+func TestEncryptMakesAndReusesKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "tools.yaml"), filepath.Join(dir, "tools.enc")
+	keyFile := filepath.Join(dir, "tools.key")
+	none := func(string) string { return "" }
+	os.WriteFile(in, testYAML("a"), 0o600)
+
+	if err := runEncrypt(in, out, keyFile, 1, none); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(keyFile)
+	if err != nil {
+		t.Fatal("key file was not made:", err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v, want 0600", st.Mode().Perm())
+	}
+	first, _ := os.ReadFile(keyFile)
+
+	os.WriteFile(in, testYAML("b"), 0o600)
+	if err := runEncrypt(in, out, keyFile, 2, none); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(keyFile); !bytes.Equal(first, again) {
+		t.Error("key file was overwritten")
+	}
+	env := func(k string) string { return map[string]string{envKey: string(first)}[k] }
+	src, err := newEncSource(out, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, v, err := src.Fetch(); err != nil || v != 2 || !bytes.Contains(pt, []byte("name: b")) {
+		t.Fatalf("%q %d %v", pt, v, err)
+	}
+
+	other := mustKeyStr(t)
+	if err := runEncrypt(in, out, keyFile, 3, func(k string) string { return map[string]string{envKey: other}[k] }); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(keyFile); !bytes.Equal(first, after) {
+		t.Error("key file changed although the env key was used")
+	}
+
+	bad := filepath.Join(dir, "bad.key")
+	os.WriteFile(in, []byte("version: 2\n"), 0o600)
+	if err := runEncrypt(in, out, bad, 4, none); err == nil {
+		t.Error("invalid config was encrypted")
+	}
+	if _, err := os.Stat(bad); err == nil {
+		t.Error("key file made for a config that was rejected")
+	}
+
+	os.WriteFile(in, testYAML("c"), 0o600)
+	os.WriteFile(bad, []byte("nope"), 0o600)
+	if err := runEncrypt(in, out, bad, 5, none); err == nil {
+		t.Error("corrupt key file accepted")
 	}
 }

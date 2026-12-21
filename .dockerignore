@@ -2,3 +2,4 @@
 .env
 tools.yaml*
 *.exe
+*.key

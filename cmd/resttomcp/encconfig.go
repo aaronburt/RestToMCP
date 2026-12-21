@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -199,16 +200,55 @@ func runKeygen() error {
 	return nil
 }
 
-func runEncrypt(in, out string, version uint64, getenv func(string) string) error {
-	key, err := parseKey(getenv(envKey))
-	if err != nil {
-		return fmt.Errorf("%s: %w", envKey, err)
+func encryptionKey(keyFile string, getenv func(string) string) (key []byte, created bool, err error) {
+	if v := getenv(envKey); strings.TrimSpace(v) != "" {
+		key, err = parseKey(v)
+		if err != nil {
+			err = fmt.Errorf("%s: %w", envKey, err)
+		}
+		return key, false, err
 	}
+	if keyFile == "" {
+		return nil, false, fmt.Errorf("%s is not set (make a key with: resttomcp keygen)", envKey)
+	}
+	if b, rerr := os.ReadFile(keyFile); rerr == nil {
+		key, err = parseKey(string(b))
+		if err != nil {
+			err = fmt.Errorf("%s: %w", keyFile, err)
+		}
+		return key, false, err
+	} else if !errors.Is(rerr, fs.ErrNotExist) {
+		return nil, false, rerr
+	}
+	k, err := GenerateKey()
+	if err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(keyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err = f.WriteString(k + "\n"); err != nil {
+		f.Close()
+		return nil, false, err
+	}
+	if err = f.Close(); err != nil {
+		return nil, false, err
+	}
+	key, err = parseKey(k)
+	return key, true, err
+}
+
+func runEncrypt(in, out, keyFile string, version uint64, getenv func(string) string) error {
 	pt, err := os.ReadFile(in)
 	if err != nil {
 		return err
 	}
 	if _, err := ParseConfig(pt, in); err != nil {
+		return err
+	}
+	key, created, err := encryptionKey(keyFile, getenv)
+	if err != nil {
 		return err
 	}
 	if version == 0 {
@@ -220,6 +260,10 @@ func runEncrypt(in, out string, version uint64, getenv func(string) string) erro
 	}
 	if err := os.WriteFile(out, blob, 0o644); err != nil {
 		return err
+	}
+	if created {
+		fmt.Fprintf(os.Stderr, "made a new key and saved it to %s. Keep it secret and do not commit it.\n", keyFile)
+		fmt.Fprintf(os.Stderr, "The server needs the same key: set %s to the contents of %s\n", envKey, keyFile)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (version %d); upload it to the URL the server uses as --config\n", out, version)
 	return nil
