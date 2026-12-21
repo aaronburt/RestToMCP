@@ -20,14 +20,16 @@ import (
 )
 
 type Runtime struct {
-	Cfg         *Config
-	Secrets     map[string]string
-	oauth       *oauthStore
-	tokens      []agentToken
-	agentLimits map[string][]*rate.Limiter
-	Log         *RequestLog
-	Tools       map[string]*Tool
-	Client      *http.Client
+	Cfg               *Config
+	Secrets           map[string]string
+	headerSecretNames []string
+	staticSecrets     []string
+	oauth             *oauthStore
+	tokens            []agentToken
+	agentLimits       map[string][]*rate.Limiter
+	Log               *RequestLog
+	Tools             map[string]*Tool
+	Client            *http.Client
 }
 
 type agentToken struct{ name, profile, token string }
@@ -143,6 +145,24 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		t.cache = newResponseCache(cacheTTL)
 		rt.Tools[tc.Name] = t
 	}
+	var static []string
+	for name, s := range c.Secrets {
+		if s.ClientHeader != "" {
+			rt.headerSecretNames = append(rt.headerSecretNames, name)
+		} else {
+			static = append(static, rt.Secrets[name])
+		}
+	}
+	sort.Strings(rt.headerSecretNames)
+	for _, t := range rt.tokens {
+		static = append(static, t.token)
+	}
+	if rt.oauth != nil {
+		for _, cl := range rt.oauth.clients {
+			static = append(static, cl.secret)
+		}
+	}
+	rt.staticSecrets = sortLongestFirst(static)
 	return rt, nil
 }
 
@@ -218,15 +238,8 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	for k, v := range rt.Secrets {
 		vals.Secrets[k] = v
 	}
-	var headerSecretNames []string
-	for name, s := range rt.Cfg.Secrets {
-		if s.ClientHeader != "" {
-			headerSecretNames = append(headerSecretNames, name)
-		}
-	}
-	sort.Strings(headerSecretNames)
 	var headerSecrets []string
-	for _, name := range headerSecretNames {
+	for _, name := range rt.headerSecretNames {
 		hdr := rt.Cfg.Secrets[name].ClientHeader
 		v := header.Get(hdr)
 		if v == "" {
@@ -382,7 +395,7 @@ func (t *Tool) buildRequest(ctx context.Context, v *Values) (*http.Request, erro
 	return req, nil
 }
 
-func makeMasker(secrets map[string]string) func(string) string {
+func sortLongestFirst(secrets []string) []string {
 	vals := make([]string, 0, len(secrets))
 	for _, v := range secrets {
 		if v != "" {
@@ -395,11 +408,24 @@ func makeMasker(secrets map[string]string) func(string) string {
 		}
 		return strings.Compare(a, b)
 	})
+	return vals
+}
+
+func maskList(s string, sorted []string) string {
+	for _, v := range sorted {
+		s = strings.ReplaceAll(s, v, "***")
+	}
+	return s
+}
+
+func makeMasker(secrets map[string]string) func(string) string {
+	raw := make([]string, 0, len(secrets))
+	for _, v := range secrets {
+		raw = append(raw, v)
+	}
+	vals := sortLongestFirst(raw)
 	return func(s string) string {
-		for _, v := range vals {
-			s = strings.ReplaceAll(s, v, "***")
-		}
-		return s
+		return maskList(s, vals)
 	}
 }
 

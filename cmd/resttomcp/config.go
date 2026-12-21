@@ -31,6 +31,7 @@ type Config struct {
 type ServerCfg struct {
 	Name         string               `yaml:"name"`
 	Listen       string               `yaml:"listen"`
+	PublicURL    string               `yaml:"public_url"`
 	BearerToken  *Source              `yaml:"bearer_token"`
 	Agents       map[string]AgentCfg  `yaml:"agents"`
 	Clients      map[string]ClientCfg `yaml:"clients"`
@@ -139,6 +140,13 @@ func (c *Config) validate() error {
 	if c.Server.Listen == "" {
 		c.Server.Listen = "127.0.0.1:8080"
 	}
+	if c.Server.PublicURL != "" {
+		u, err := url.Parse(c.Server.PublicURL)
+		if err != nil || !u.IsAbs() || u.Host == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !isLocalhostURL(c.Server.PublicURL)) {
+			return fmt.Errorf("server.public_url %q must be an absolute https URL (http only for localhost) with no query or fragment", c.Server.PublicURL)
+		}
+		c.Server.PublicURL = strings.TrimRight(c.Server.PublicURL, "/")
+	}
 	if c.Defaults.Timeout == 0 {
 		c.Defaults.Timeout = 10 * time.Second
 	}
@@ -214,7 +222,7 @@ func (c *Config) validate() error {
 		}
 		for _, ru := range cl.RedirectURIs {
 			u, err := url.Parse(ru)
-			if err != nil || !u.IsAbs() || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Host+":0"))) {
+			if err != nil || !u.IsAbs() || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !isLocalhostURL(ru)) {
 				return fmt.Errorf("server.clients.%s: redirect_uris entry %q must be an absolute https URL (http only for localhost) with no fragment", name, ru)
 			}
 		}

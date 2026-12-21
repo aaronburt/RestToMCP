@@ -185,8 +185,86 @@ func TestOAuthAuthorizationCode(t *testing.T) {
 	if c, _ := exchange(code, verifier); c != 400 {
 		t.Fatalf("replay: %d", c)
 	}
-	code = getCode(nil)
-	if c, _ := tokenReq(t, srv.URL, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://app.example/cb"}}, "abc123", "bad"); c != 401 {
+	if resp := authorize("https://app.example/cb", nil); !strings.Contains(resp.Header.Get("Location"), "error=invalid_request") {
+		t.Fatalf("missing pkce: %s", resp.Header.Get("Location"))
+	}
+	code = getCode(pk)
+	if c, _ := tokenReq(t, srv.URL, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://app.example/cb"}, "code_verifier": {verifier}}, "abc123", "bad"); c != 401 {
 		t.Fatalf("bad secret: %d", c)
+	}
+}
+
+func TestOAuthCaps(t *testing.T) {
+	st := &oauthStore{
+		tokens: map[[32]byte]issued{},
+		codes:  map[[32]byte]authCode{},
+		now:    time.Now,
+	}
+	base := st.now()
+	for i := 0; i < maxOAuthTokens; i++ {
+		st.tokens[sha256.Sum256([]byte{byte(i), byte(i >> 8), byte(i >> 16)})] = issued{
+			caller:  Caller{Agent: "a", Profile: DefaultProfile},
+			expires: base.Add(time.Duration(i+1) * time.Second),
+		}
+	}
+	oldestKey := sha256.Sum256([]byte{0, 0, 0})
+	st.issue(oauthClient{name: "new", profile: DefaultProfile})
+	if len(st.tokens) != maxOAuthTokens {
+		t.Fatalf("tokens len = %d, want %d", len(st.tokens), maxOAuthTokens)
+	}
+	if _, ok := st.tokens[oldestKey]; ok {
+		t.Fatal("expected oldest-expiring token to be evicted")
+	}
+
+	codes := map[[32]byte]authCode{}
+	for i := 0; i < maxOAuthCodes; i++ {
+		codes[sha256.Sum256([]byte{byte(i), byte(i >> 8), byte(i >> 16)})] = authCode{
+			expires: base.Add(time.Duration(i+1) * time.Second),
+		}
+	}
+	oldestCode := sha256.Sum256([]byte{0, 0, 0})
+	evictIfFull(codes, maxOAuthCodes, base, func(v authCode) time.Time { return v.expires })
+	if len(codes) != maxOAuthCodes-1 {
+		t.Fatalf("codes len after evict = %d, want %d", len(codes), maxOAuthCodes-1)
+	}
+	if _, ok := codes[oldestCode]; ok {
+		t.Fatal("expected oldest-expiring code to be evicted")
+	}
+}
+
+func TestPublicURL(t *testing.T) {
+	t.Setenv("CLIENT_SECRET", "s3cret")
+	cfg := strings.Replace(oauthCfg, "  clients:\n", "  public_url: https://mcp.example.com/\n  clients:\n", 1)
+	_, srv := profileRuntime(t, cfg)
+
+	resp, err := http.Get(srv.URL + "/.well-known/oauth-authorization-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var meta map[string]any
+	json.NewDecoder(resp.Body).Decode(&meta)
+	if meta["issuer"] != "https://mcp.example.com" || meta["token_endpoint"] != "https://mcp.example.com/oauth/token" {
+		t.Fatalf("unexpected metadata: %v", meta)
+	}
+
+	req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader("{}"))
+	req.Host = "evil.example"
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if want := `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"`; res.Header.Get("WWW-Authenticate") != want {
+		t.Fatalf("WWW-Authenticate = %q, want %q", res.Header.Get("WWW-Authenticate"), want)
+	}
+
+	for _, bad := range []string{"http://public.example", "https://mcp.example.com?a=1", "https://mcp.example.com?", "https://mcp.example.com#frag", "/relative"} {
+		badCfg := strings.Replace(oauthCfg, "  clients:\n", "  public_url: "+bad+"\n  clients:\n", 1)
+		p := t.TempDir() + "/c.yaml"
+		os.WriteFile(p, []byte(strings.ReplaceAll(badCfg, "UPSTREAM", "http://x")), 0o644)
+		if _, err := LoadConfig(p); err == nil {
+			t.Errorf("public_url %q should be rejected", bad)
+		}
 	}
 }

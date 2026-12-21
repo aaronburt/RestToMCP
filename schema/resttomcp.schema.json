@@ -33,6 +33,10 @@
           "default": "127.0.0.1:8080",
           "description": "host:port to listen on. Anything other than a loopback address requires bearer_token or agents, unless unsafe_no_auth is set. The --listen flag overrides this (the Docker image uses 0.0.0.0:8080)."
         },
+        "public_url": {
+          "type": "string",
+          "description": "Optional external base URL (absolute https:// URL, or http:// for localhost, with no query or fragment) used in OAuth metadata and WWW-Authenticate challenges instead of trusting Host / X-Forwarded-Proto headers. Trailing slashes are trimmed."
+        },
         "bearer_token": {
           "type": "object",
           "description": "A single shared bearer token clients must send as `Authorization: Bearer <token>`. Callers using it have the profile `default` and show as agent `default` in logs. Set exactly one of env or file.",
