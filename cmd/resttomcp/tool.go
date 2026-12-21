@@ -28,6 +28,7 @@ type Runtime struct {
 	oauth             *oauthStore
 	tokens            []agentToken
 	metricsToken      string
+	adminToken        string
 	Metrics           *Metrics
 	agentLimits       map[string][]*rate.Limiter
 	Log               *RequestLog
@@ -96,7 +97,6 @@ func NewRuntime(c *Config) (*Runtime, error) {
 			return nil, fmt.Errorf("server.metrics_token is empty")
 		}
 		rt.metricsToken = v
-		rt.Metrics = newMetrics()
 	}
 	names := make([]string, 0, len(c.Server.Agents))
 	for name := range c.Server.Agents {
@@ -121,6 +121,27 @@ func NewRuntime(c *Config) (*Runtime, error) {
 		if ls := nonNil(limiter(a.RequestsPerMinute, time.Minute), limiter(a.RequestsPerHour, time.Hour)); len(ls) > 0 {
 			rt.agentLimits[name] = ls
 		}
+	}
+	if c.Server.AdminToken != nil {
+		v, err := c.Server.AdminToken.resolve()
+		if err != nil {
+			return nil, fmt.Errorf("server.admin_token: %w", err)
+		}
+		if v == "" {
+			return nil, fmt.Errorf("server.admin_token is empty")
+		}
+		for _, t := range rt.tokens {
+			if t.token == v {
+				return nil, fmt.Errorf("server.admin_token: same token as %s; the admin page needs its own", t.name)
+			}
+		}
+		if v == rt.metricsToken {
+			return nil, fmt.Errorf("server.admin_token: same token as server.metrics_token; each needs its own")
+		}
+		rt.adminToken = v
+	}
+	if rt.metricsToken != "" || rt.adminToken != "" {
+		rt.Metrics = newMetrics()
 	}
 	if len(c.Server.Clients) > 0 {
 		store, err := newOAuthStore(c)
@@ -182,6 +203,9 @@ func NewRuntime(c *Config) (*Runtime, error) {
 	}
 	if rt.metricsToken != "" {
 		static = append(static, rt.metricsToken)
+	}
+	if rt.adminToken != "" {
+		static = append(static, rt.adminToken)
 	}
 	if rt.oauth != nil {
 		for _, cl := range rt.oauth.clients {

@@ -95,6 +95,40 @@
             }
           ]
         },
+        "admin_token": {
+          "type": "object",
+          "description": "Optional dedicated token that enables the read-only admin page at `/admin` (off by default). Send it as `Authorization: Bearer <token>`, or as the password of HTTP Basic auth in a browser. It must differ from every other token. Set exactly one of env or file.",
+          "additionalProperties": false,
+          "properties": {
+            "env": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "env"
+              ]
+            },
+            {
+              "required": [
+                "file"
+              ]
+            }
+          ]
+        },
+        "admin_show_args": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also record each call's arguments (secrets masked) in the admin page's recent-calls list. Off by default. Needs `admin_token`."
+        },
         "unsafe_no_auth": {
           "type": "boolean",
           "default": false,

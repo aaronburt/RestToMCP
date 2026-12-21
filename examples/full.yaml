@@ -13,6 +13,9 @@ server:
     env: MCP_TOKEN            # profile "default"
   metrics_token:
     env: METRICS_TOKEN        # optional; enables authenticated GET /metrics
+  admin_token:
+    env: ADMIN_TOKEN          # optional; enables the read-only /admin page
+  admin_show_args: false      # optional; also show call arguments (secrets masked) on /admin
   agents:
     claude-desktop:
       env: TOKEN_CLAUDE_DESKTOP

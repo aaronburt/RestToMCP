@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>RestToMCP admin</title>
+<style nonce="{{nonce}}">
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--muted:#5d6670;--line:#dde1e6;--accent:#2457c5;--ok:#1a7f4b;--warn:#a15c00;--bad:#b3261e;--chip:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#171b21;--text:#e7eaee;--muted:#9aa4af;--line:#2a3039;--accent:#7aa2ff;--ok:#4ac183;--warn:#e0a24a;--bad:#ff7b72;--chip:#222831}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:16px;margin:0}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--muted)}
+.spacer{flex:1}
+nav{display:flex;gap:4px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:10px 12px;font:inherit;cursor:pointer}
+nav button[aria-selected=true]{color:var(--text);border-color:var(--accent)}
+main{max-width:1100px;margin:0 auto;padding:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.grid .card{margin:0}
+.k{font-size:12px;color:var(--muted)}
+.v{font-size:20px;font-weight:600;word-break:break-word}
+h2{font-size:14px;margin:20px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.chip{display:inline-block;margin:1px 4px 1px 0;padding:1px 8px;border-radius:99px;background:var(--chip);font-size:12px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.banner{border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:10px 14px;margin-bottom:12px;background:var(--card)}
+.bar{height:6px;background:var(--chip);border-radius:3px;overflow:hidden;min-width:80px}
+.bar>i{display:block;height:100%;background:var(--accent)}
+details{margin-top:6px}summary{cursor:pointer;color:var(--accent)}
+pre{margin:6px 0 0;padding:10px;background:var(--chip);border-radius:6px;overflow:auto;font-size:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+select,button.plain{font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+.empty{padding:20px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>RestToMCP admin</h1>
+  <span class="badge">read-only</span>
+  <span class="badge" id="ver"></span>
+  <span class="spacer"></span>
+  <span class="muted" id="updated"></span>
+  <button class="plain" id="pause" type="button">Pause</button>
+</header>
+<nav role="tablist" id="tabs"></nav>
+<main id="main"></main>
+<script nonce="{{nonce}}">
+"use strict";
+const TABS = [["overview","Overview"],["tools","Tools"],["access","Access"],["recent","Recent calls"]];
+let state = null, tab = location.hash.slice(1) || "overview", paused = false, error = "";
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") e.className = v; else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+// The page redraws every few seconds, so remember which sections were opened.
+const opened = new Set();
+const keepOpen = (name, d) => { d.open = opened.has(name); d.addEventListener("toggle", () => { d.open ? opened.add(name) : opened.delete(name); }); return d; };
+const chips = (a) => (a && a.length ? a.map((x) => el("span", {class: "chip"}, x)) : [el("span", {class: "muted"}, "none")]);
+const dur = (ms) => ms >= 3600000 && ms % 3600000 === 0 ? ms / 3600000 + "h" : ms >= 1000 ? ms / 1000 + "s" : ms + "ms";
+const ago = (t) => {
+  if (!t || t.startsWith("0001")) return "n/a";
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(t)) / 1000));
+  return s < 60 ? s + "s ago" : s < 3600 ? Math.floor(s / 60) + "m ago" : s < 86400 ? Math.floor(s / 3600) + "h ago" : Math.floor(s / 86400) + "d ago";
+};
+const card = (k, v, cls) => el("div", {class: "card"}, el("div", {class: "k"}, k), el("div", {class: "v " + (cls || "")}, v));
+const table = (head, rows) => el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
+  el("tbody", {}, rows.length ? rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))) : [el("tr", {}, el("td", {colspan: head.length, class: "empty"}, "Nothing yet"))]));
+const outcomeClass = (o) => o === "ok" ? "ok" : o === "rate_limited" || o === "rejected" ? "warn" : "bad";
+// A style attribute would be blocked by the page's CSP; setting it from script is allowed.
+const fill = (pct) => { const i = document.createElement("i"); i.style.width = pct + "%"; return i; };
+const usage = (l) => !l ? el("span", {class: "muted"}, "off") : el("div", {}, el("span", {class: "mono"}, l.used + " / " + l.limit),
+  el("div", {class: "bar"}, fill(Math.min(100, Math.round(100 * l.used / l.limit)))));
+
+function overview(s) {
+  const total = s.tools.reduce((n, t) => n + Object.values(t.calls).reduce((a, b) => a + b, 0), 0);
+  const hidden = s.tools.filter((t) => t.hidden);
+  const out = [];
+  if (s.reload_error) out.push(el("div", {class: "banner"}, "Last config reload failed (" + ago(s.reload_error_at) + "), still serving the previous config: " + s.reload_error));
+  if (hidden.length) out.push(el("div", {class: "banner"}, "Hidden from every agent (no profiles listed): " + hidden.map((t) => t.name).join(", ")));
+  out.push(el("div", {class: "grid"},
+    card("Config version", s.config_version || "file"),
+    card("Config loaded", ago(s.config_loaded)),
+    card("Tools live", s.tools.length - hidden.length + " of " + s.tools.length),
+    card("Profiles", s.profiles.length),
+    card("Calls since start", total),
+    card("Up since", ago(s.started))));
+  const sv = s.server;
+  out.push(el("h2", {}, "Server"), el("div", {class: "card"}, table(["Setting", "Value"], [
+    ["Name", sv.name], ["Listen", el("code", {}, sv.listen)], ["Public URL", sv.public_url || el("span", {class: "muted"}, "not set")],
+    ["Static bearer token", sv.bearer_token ? "yes" : "no"],
+    ["Named agents", String(s.callers.filter((c) => c.kind === "agent").length)],
+    ["OAuth clients", String(s.callers.filter((c) => c.kind === "oauth_client").length) + (sv.auth_code_flow ? " (authorization code enabled)" : "")],
+    ["No-auth mode", sv.unsafe_no_auth ? el("span", {class: "bad"}, "unsafe_no_auth is ON") : "off"],
+    ["Metrics endpoint", sv.metrics_enabled ? "enabled" : "off"]])));
+  const d = s.defaults;
+  out.push(el("h2", {}, "Defaults"), el("div", {class: "card"}, table(["Setting", "Value"], [
+    ["Timeout", dur(d.timeout_ms)], ["Max response", d.max_response_bytes + " bytes"],
+    ["Requests per minute", d.requests_per_minute || "off"], ["Requests per hour", d.requests_per_hour || "off"],
+    ["Cache TTL", d.cache_ttl_ms ? dur(d.cache_ttl_ms) : "off"], ["Retries (GET)", d.retries]])));
+  const rej = Object.entries(s.auth_rejected);
+  out.push(el("h2", {}, "Rejected sign-ins since start"), el("div", {class: "card"},
+    rej.length ? rej.map(([p, n]) => el("span", {class: "chip"}, p + ": " + n)) : el("span", {class: "muted"}, "none")));
+  return out;
+}
+
+function tools(s) {
+  return s.tools.map((t) => {
+    const total = Object.values(t.calls).reduce((a, b) => a + b, 0);
+    const req = [el("code", {}, t.method + " " + t.url)];
+    return el("div", {class: "card"},
+      el("div", {class: "row"}, el("strong", {class: "mono"}, t.name), t.hidden ? el("span", {class: "bad"}, "hidden: no profiles") : chips(t.profiles),
+        el("span", {class: "spacer"}), el("span", {class: "muted"}, total + " calls" + (t.denied ? ", " + t.denied + " denied" : ""))),
+      el("div", {}, t.description),
+      keepOpen(t.name, el("details", {}, el("summary", {}, "Request, limits and schema"),
+        table(["Field", "Value"], [
+          ["Request", req],
+          ["Query", t.query ? Object.entries(t.query).map(([k, v]) => el("div", {}, el("code", {}, k + "=" + v))) : el("span", {class: "muted"}, "none")],
+          ["Header names", t.header_names && t.header_names.length ? chips(t.header_names) : el("span", {class: "muted"}, "none")],
+          ["Body keys", t.body_keys && t.body_keys.length ? chips(t.body_keys) : el("span", {class: "muted"}, "none")],
+          ["Response pick", t.pick ? el("code", {}, t.pick) : el("span", {class: "muted"}, "whole response")],
+          ["Per minute", usage(t.per_minute)], ["Per hour", usage(t.per_hour)],
+          ["Timeout / max size / retries", dur(t.timeout_ms) + " / " + t.max_response_bytes + " bytes / " + t.retries],
+          ["Cache", t.cache_ttl_ms ? dur(t.cache_ttl_ms) + ", " + t.cache_entries + " entries" : "off"],
+          ["Hints", el("code", {}, JSON.stringify(t.hints))],
+          ["Outcomes", Object.keys(t.calls).length ? Object.entries(t.calls).map(([o, n]) => el("span", {class: "chip " + outcomeClass(o)}, o + ": " + n)) : el("span", {class: "muted"}, "no calls yet")]]),
+        el("pre", {}, JSON.stringify(t.input_schema, null, 2)))));
+  });
+}
+
+function access(s) {
+  return [el("h2", {}, "Profiles"), el("div", {class: "card"}, table(["Profile", "Tools it can see", "Callers"],
+    s.profiles.map((p) => [el("code", {}, p.name), chips(p.tools), chips(p.callers)]))),
+    el("h2", {}, "Callers (tokens and secrets are never shown)"), el("div", {class: "card"}, table(["Name", "Kind", "Profile", "Per minute", "Per hour", "Details"],
+      s.callers.map((c) => [el("code", {}, c.name), c.kind, el("code", {}, c.profile), c.requests_per_minute || "off", c.requests_per_hour || "off",
+        c.client_id ? ["client_id ", el("code", {}, c.client_id), c.redirect_uris ? el("div", {class: "muted"}, "redirects: " + c.redirect_uris.join(", ")) : null] : ""])))];
+}
+
+function recent(s) {
+  const note = el("div", {class: "muted"}, "Last " + s.recent.length + " calls, kept in memory only and lost on restart or when the process is replaced. " +
+    (s.show_args ? "Arguments are shown with secrets masked." : "Arguments are not recorded (server.admin_show_args is off)."));
+  return [note, el("div", {class: "card"}, table(["Time", "Agent", "Profile", "Tool", "Outcome", "Status", "ms", s.show_args ? "Arguments" : "", "Error"].filter(Boolean),
+    s.recent.map((c) => [new Date(c.time).toLocaleTimeString(), c.agent, c.profile, el("code", {}, c.tool),
+      el("span", {class: outcomeClass(c.outcome)}, c.outcome + (c.cached ? " (cached)" : "")), c.status || "", c.duration_ms,
+      s.show_args ? el("code", {}, c.args || "") : null, c.error || ""].filter((x) => x !== null)))) ];
+}
+
+function render() {
+  const nav = document.getElementById("tabs");
+  nav.replaceChildren(...TABS.map(([id, label]) => {
+    const b = el("button", {type: "button", role: "tab", "aria-selected": id === tab}, label);
+    b.addEventListener("click", () => { tab = id; location.hash = id; render(); });
+    return b;
+  }));
+  const main = document.getElementById("main");
+  if (!state) { main.replaceChildren(el("div", {class: "empty"}, error || "Loading…")); return; }
+  document.getElementById("ver").textContent = "v" + state.version;
+  document.getElementById("updated").textContent = error ? "refresh failed: " + error : "updated " + new Date().toLocaleTimeString();
+  const view = {overview, tools, access, recent}[tab] || overview;
+  main.replaceChildren(...view(state));
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/admin/api/state", {cache: "no-store", credentials: "same-origin"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    state = await r.json(); error = "";
+  } catch (e) { error = e.message; }
+  render();
+}
+document.getElementById("pause").addEventListener("click", (e) => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; });
+setInterval(() => { if (!paused && !document.hidden) refresh(); }, 5000);
+refresh();
+</script>
+</body>
+</html>

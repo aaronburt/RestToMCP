@@ -30,14 +30,16 @@ type Config struct {
 }
 
 type ServerCfg struct {
-	Name         string               `yaml:"name"`
-	Listen       string               `yaml:"listen"`
-	PublicURL    string               `yaml:"public_url"`
-	BearerToken  *Source              `yaml:"bearer_token"`
-	MetricsToken *Source              `yaml:"metrics_token"`
-	Agents       map[string]AgentCfg  `yaml:"agents"`
-	Clients      map[string]ClientCfg `yaml:"clients"`
-	UnsafeNoAuth bool                 `yaml:"unsafe_no_auth"`
+	Name          string               `yaml:"name"`
+	Listen        string               `yaml:"listen"`
+	PublicURL     string               `yaml:"public_url"`
+	BearerToken   *Source              `yaml:"bearer_token"`
+	MetricsToken  *Source              `yaml:"metrics_token"`
+	AdminToken    *Source              `yaml:"admin_token"`
+	AdminShowArgs bool                 `yaml:"admin_show_args"`
+	Agents        map[string]AgentCfg  `yaml:"agents"`
+	Clients       map[string]ClientCfg `yaml:"clients"`
+	UnsafeNoAuth  bool                 `yaml:"unsafe_no_auth"`
 }
 
 type AgentCfg struct {
@@ -203,6 +205,17 @@ func (c *Config) validate() error {
 		if c.Server.MetricsToken.ClientHeader != "" {
 			return fmt.Errorf("server.metrics_token: use env or file")
 		}
+	}
+	if c.Server.AdminToken != nil {
+		if err := c.Server.AdminToken.check(); err != nil {
+			return fmt.Errorf("server.admin_token: %w", err)
+		}
+		if c.Server.AdminToken.ClientHeader != "" {
+			return fmt.Errorf("server.admin_token: use env or file")
+		}
+	}
+	if c.Server.AdminShowArgs && c.Server.AdminToken == nil {
+		return fmt.Errorf("server.admin_show_args needs server.admin_token")
 	}
 	if c.Server.UnsafeNoAuth && (c.Server.BearerToken != nil || len(c.Server.Agents) > 0 || len(c.Server.Clients) > 0) {
 		return fmt.Errorf("server.unsafe_no_auth cannot be combined with bearer_token, agents or clients; remove one or the other")

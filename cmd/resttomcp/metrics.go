@@ -41,6 +41,12 @@ type Metrics struct {
 	authRejected  map[string]uint64
 	toolDenied    map[deniedMetricKey]uint64
 	configVersion uint64
+	loadedAt      time.Time
+	reloadErr     string
+	reloadErrAt   time.Time
+	recent        []RecentCall
+	recentNext    int
+	started       time.Time
 }
 
 func newMetrics() *Metrics {
@@ -50,6 +56,7 @@ func newMetrics() *Metrics {
 		retries:      map[retryMetricKey]uint64{},
 		authRejected: map[string]uint64{},
 		toolDenied:   map[deniedMetricKey]uint64{},
+		started:      time.Now(),
 	}
 }
 
@@ -104,7 +111,7 @@ func (m *Metrics) RecordAuthRejected(path string) {
 		return
 	}
 	switch path {
-	case "/mcp", "/metrics", "/oauth/token":
+	case "/mcp", "/metrics", "/admin", "/oauth/token":
 	default:
 		path = "other"
 	}
@@ -128,6 +135,18 @@ func (m *Metrics) SetConfigVersion(v uint64) {
 	}
 	m.mu.Lock()
 	m.configVersion = v
+	m.loadedAt = time.Now()
+	m.reloadErr = ""
+	m.mu.Unlock()
+}
+
+func (m *Metrics) SetReloadError(msg string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.reloadErr = msg
+	m.reloadErrAt = time.Now()
 	m.mu.Unlock()
 }
 
