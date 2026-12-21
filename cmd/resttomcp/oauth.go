@@ -20,6 +20,11 @@ const tokenTTL = time.Hour
 
 const codeTTL = time.Minute
 
+const (
+	maxOAuthTokens = 10000
+	maxOAuthCodes  = 1000
+)
+
 type oauthClient struct {
 	name, id, secret, profile string
 	redirectURIs              []string
@@ -38,15 +43,21 @@ type issued struct {
 }
 
 type oauthStore struct {
-	clients []oauthClient
-	mu      sync.Mutex
-	tokens  map[[32]byte]issued
-	codes   map[[32]byte]authCode
-	now     func() time.Time
+	publicURL string
+	clients   []oauthClient
+	mu        sync.Mutex
+	tokens    map[[32]byte]issued
+	codes     map[[32]byte]authCode
+	now       func() time.Time
 }
 
 func newOAuthStore(c *Config) (*oauthStore, error) {
-	st := &oauthStore{tokens: map[[32]byte]issued{}, codes: map[[32]byte]authCode{}, now: time.Now}
+	st := &oauthStore{
+		publicURL: c.Server.PublicURL,
+		tokens:    map[[32]byte]issued{},
+		codes:     map[[32]byte]authCode{},
+		now:       time.Now,
+	}
 	names := make([]string, 0, len(c.Server.Clients))
 	for n := range c.Server.Clients {
 		names = append(names, n)
@@ -64,6 +75,30 @@ func newOAuthStore(c *Config) (*oauthStore, error) {
 		st.clients = append(st.clients, oauthClient{name: n, id: cl.ClientID, secret: v, profile: cmp.Or(cl.Profile, DefaultProfile), redirectURIs: cl.RedirectURIs})
 	}
 	return st, nil
+}
+
+func evictIfFull[V any](m map[[32]byte]V, limit int, now time.Time, expires func(V) time.Time) {
+	if len(m) < limit {
+		return
+	}
+	for k, v := range m {
+		if now.After(expires(v)) {
+			delete(m, k)
+		}
+	}
+	if len(m) < limit {
+		return
+	}
+	var oldestKey [32]byte
+	var oldestExp time.Time
+	first := true
+	for k, v := range m {
+		exp := expires(v)
+		if first || exp.Before(oldestExp) {
+			oldestKey, oldestExp, first = k, exp, false
+		}
+	}
+	delete(m, oldestKey)
 }
 
 func (s *oauthStore) authenticate(id, secret string) (oauthClient, bool) {
@@ -93,6 +128,7 @@ func (s *oauthStore) issue(c oauthClient) string {
 			delete(s.tokens, k)
 		}
 	}
+	evictIfFull(s.tokens, maxOAuthTokens, now, func(v issued) time.Time { return v.expires })
 	s.tokens[sha256.Sum256([]byte(tok))] = issued{Caller{Agent: c.name, Profile: c.profile}, now.Add(tokenTTL)}
 	return tok
 }
@@ -163,8 +199,15 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func (s *oauthStore) baseURL(r *http.Request) string {
+	if s.publicURL != "" {
+		return s.publicURL
+	}
+	return baseURL(r)
+}
+
 func (s *oauthStore) handleMetadata(w http.ResponseWriter, r *http.Request) {
-	base := baseURL(r)
+	base := s.baseURL(r)
 	md := map[string]any{
 		"issuer":                                base,
 		"token_endpoint":                        base + "/oauth/token",
@@ -182,7 +225,7 @@ func (s *oauthStore) handleMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *oauthStore) handleResource(w http.ResponseWriter, r *http.Request) {
-	base := baseURL(r)
+	base := s.baseURL(r)
 	writeJSON(w, map[string]any{
 		"resource":              base + "/mcp",
 		"authorization_servers": []string{base},
@@ -247,8 +290,8 @@ func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := q.Get("code_challenge")
-	if challenge != "" && q.Get("code_challenge_method") != "S256" {
-		back(url.Values{"error": {"invalid_request"}, "error_description": {"only S256 code_challenge_method is supported"}})
+	if challenge == "" || q.Get("code_challenge_method") != "S256" {
+		back(url.Values{"error": {"invalid_request"}, "error_description": {"S256 code_challenge is required"}})
 		return
 	}
 	raw := make([]byte, 32)
@@ -263,6 +306,7 @@ func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			delete(s.codes, k)
 		}
 	}
+	evictIfFull(s.codes, maxOAuthCodes, now, func(v authCode) time.Time { return v.expires })
 	s.codes[sha256.Sum256([]byte(code))] = authCode{c.name, redirect, challenge, now.Add(codeTTL)}
 	s.mu.Unlock()
 	back(url.Values{"code": {code}})

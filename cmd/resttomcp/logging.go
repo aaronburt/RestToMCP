@@ -121,12 +121,7 @@ func (rl *RequestLog) args(raw json.RawMessage, secrets []string) any {
 }
 
 func scrub(s string, secrets []string) string {
-	for _, v := range secrets {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, "***")
-		}
-	}
-	return s
+	return maskList(s, sortLongestFirst(secrets))
 }
 
 func truncate(s string, n int) string {
@@ -152,21 +147,14 @@ func callerFrom(ctx context.Context) Caller {
 }
 
 func (rt *Runtime) secretValues(header http.Header) []string {
-	var out []string
-	for _, v := range rt.Secrets {
-		out = append(out, v)
+	if len(rt.headerSecretNames) == 0 || header == nil {
+		return rt.staticSecrets
 	}
-	for _, t := range rt.tokens {
-		out = append(out, t.token)
-	}
-	if rt.oauth != nil {
-		for _, c := range rt.oauth.clients {
-			out = append(out, c.secret)
-		}
-	}
-	for _, s := range rt.Cfg.Secrets {
-		if s.ClientHeader != "" {
-			out = append(out, header.Get(s.ClientHeader))
+	out := make([]string, len(rt.staticSecrets), len(rt.staticSecrets)+len(rt.headerSecretNames))
+	copy(out, rt.staticSecrets)
+	for _, name := range rt.headerSecretNames {
+		if v := header.Get(rt.Cfg.Secrets[name].ClientHeader); v != "" {
+			out = append(out, v)
 		}
 	}
 	return out

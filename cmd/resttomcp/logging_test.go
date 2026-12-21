@@ -224,3 +224,9 @@ func TestAgentConfigRejects(t *testing.T) {
 		t.Fatalf("duplicate tokens should be rejected, got %v", err)
 	}
 }
+
+func TestScrubLongestFirst(t *testing.T) {
+	if got := scrub("k=abcdef and abc", []string{"abc", "", "abcdef"}); got != "k=*** and ***" {
+		t.Fatalf("scrub() = %q, want %q", got, "k=*** and ***")
+	}
+}

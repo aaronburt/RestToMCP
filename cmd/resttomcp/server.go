@@ -64,6 +64,13 @@ func (rt *Runtime) logDenied(profile string) mcp.Middleware {
 
 const maxRequestBytes = 1 << 20
 
+func (rt *Runtime) baseURL(r *http.Request) string {
+	if rt.Cfg.Server.PublicURL != "" {
+		return rt.Cfg.Server.PublicURL
+	}
+	return baseURL(r)
+}
+
 func baseURL(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
@@ -118,7 +125,7 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 			rt.Log.AuthRejected(r)
 			challenge := "Bearer"
 			if rt.oauth != nil {
-				challenge = `Bearer resource_metadata="` + baseURL(r) + `/.well-known/oauth-protected-resource"`
+				challenge = `Bearer resource_metadata="` + rt.baseURL(r) + `/.well-known/oauth-protected-resource"`
 			}
 			w.Header().Set("WWW-Authenticate", challenge)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -138,16 +145,20 @@ func clientName(c *mcp.Implementation) string {
 	return c.Name + "/" + c.Version
 }
 
-func isLoopback(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
+func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return isLoopbackHost(host)
 }
 
 func needsToken(listen string) bool { return !isLoopback(listen) }

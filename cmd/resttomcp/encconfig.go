@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -144,13 +145,12 @@ func newEncSource(spec string, getenv func(string) string) (*encSource, error) {
 	return s, nil
 }
 
-func isLocalhostURL(u string) bool {
-	rest, ok := strings.CutPrefix(u, "http://")
-	if !ok {
+func isLocalhostURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
 		return false
 	}
-	host, _, _ := strings.Cut(rest, "/")
-	return isLoopback(host) || isLoopback(host+":0")
+	return isLoopbackHost(u.Hostname())
 }
 
 func (s *encSource) Fetch() ([]byte, uint64, error) {

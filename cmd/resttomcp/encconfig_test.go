@@ -90,6 +90,21 @@ func TestSpecDetection(t *testing.T) {
 	if _, err := newEncSource("https://example.com/x.enc", func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), envKey) {
 		t.Errorf("missing key not reported: %v", err)
 	}
+	for raw, want := range map[string]bool{
+		"http://localhost/x.enc":                true,
+		"http://localhost:8080/x.enc":           true,
+		"http://127.0.0.1:8080?a=1":             true,
+		"http://[::1]:8080/x.enc":               true,
+		"http://127.0.0.1#frag":                 true,
+		"http://localhost.evil/x.enc":           false,
+		"http://example.com?a=http://localhost": false,
+		"https://localhost/x.enc":               false,
+		"ftp://localhost/x.enc":                 false,
+	} {
+		if got := isLocalhostURL(raw); got != want {
+			t.Errorf("isLocalhostURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
 }
 
 func mustKeyStr(t *testing.T) string {
