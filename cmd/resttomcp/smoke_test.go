@@ -1,13 +1,5 @@
 package main
 
-// Smoke test for a built binary. It starts the real resttomcp executable
-// against a local fake upstream and speaks raw MCP JSON-RPC over HTTP to it,
-// for both the 2026-07-28 protocol and a legacy one. It is skipped unless
-// SMOKE_BINARY points at the binary, so a plain `go test` never runs it:
-//
-//	go build -o /tmp/resttomcp ./cmd/resttomcp
-//	SMOKE_BINARY=/tmp/resttomcp go test -run TestSmoke ./cmd/resttomcp
-
 import (
 	"bytes"
 	"encoding/json"
@@ -26,8 +18,8 @@ import (
 )
 
 const (
-	smokeToken       = "smoke-test-token"  // legacy bearer_token, profile "default"
-	smokeAdminToken  = "smoke-admin-token" // agent "admin", profile "full"
+	smokeToken       = "smoke-test-token"
+	smokeAdminToken  = "smoke-admin-token"
 	smokeUpstreamKey = "smoke-upstream-secret"
 	smokeNewVersion  = "2026-07-28"
 	smokeOldVersion  = "2025-06-18"
@@ -75,7 +67,7 @@ type smokeServer struct {
 	url string
 
 	mu       sync.Mutex
-	upstream []*http.Request // requests the fake upstream received
+	upstream []*http.Request
 }
 
 func startSmokeServer(t *testing.T) *smokeServer {
@@ -132,8 +124,6 @@ func startSmokeServer(t *testing.T) *smokeServer {
 	}
 }
 
-// rpc posts one JSON-RPC request to /mcp and returns the HTTP status and the
-// decoded response. A nil token sends no Authorization header.
 func (s *smokeServer) rpc(t *testing.T, version, token, method string, params map[string]any) (int, map[string]any) {
 	t.Helper()
 	if params == nil {
@@ -148,7 +138,6 @@ func (s *smokeServer) rpc(t *testing.T, version, token, method string, params ma
 		h.Set("Authorization", "Bearer "+token)
 	}
 	if version == smokeNewVersion {
-		// 2026-07-28 has no initialize: every request carries its own _meta.
 		params["_meta"] = map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    version,
 			"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "smoke", "version": "1"},
@@ -215,7 +204,6 @@ func TestSmoke(t *testing.T) {
 
 			t.Run("handshake", func(t *testing.T) {
 				if version == smokeNewVersion {
-					// 2026-07-28 has no initialize: clients call server/discover.
 					st, resp := s.rpc(t, version, smokeToken, "server/discover", nil)
 					res := smokeResult(t, st, resp)
 					versions, _ := res["supportedVersions"].([]any)
@@ -327,13 +315,12 @@ func TestSmoke(t *testing.T) {
 					t.Errorf("full profile sees %s, want get_order and delete_order (not unassigned)", got)
 				}
 
-				// Hidden tools fail exactly like a tool that does not exist, and never reach the upstream.
 				before := s.upstreamCount()
 				_, missing := callTool(smokeToken, "nope", map[string]any{})
 				for _, hidden := range []string{"delete_order", "unassigned"} {
 					for _, token := range []string{smokeToken, smokeAdminToken} {
 						if token == smokeAdminToken && hidden == "delete_order" {
-							continue // the full profile may call this one
+							continue
 						}
 						_, resp := callTool(token, hidden, map[string]any{})
 						want, _ := json.Marshal(missing["error"])

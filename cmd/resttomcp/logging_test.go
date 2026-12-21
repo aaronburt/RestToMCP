@@ -124,11 +124,10 @@ func TestRequestLogEndToEnd(t *testing.T) {
 	srv, buf := logSetup(t)
 	callTool(t, srv.URL, "tok-alice", `{"town":"Leeds"}`)
 	callTool(t, srv.URL, "tok-bob", `{"town":"Nowhere"}`)
-	callTool(t, srv.URL, "tok-bob", `{"town":"sekret"}`) // arg that happens to equal a secret
+	callTool(t, srv.URL, "tok-bob", `{"town":"sekret"}`)
 	callTool(t, srv.URL, "tok-bob", `{"nope":1}`)
-	callTool(t, srv.URL, "tok-bob", `{"town":"A"}`) // fourth allowed call in the minute: over the limit of 3
+	callTool(t, srv.URL, "tok-bob", `{"town":"A"}`)
 
-	// A bad token is rejected and logged, without the token.
 	req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer wrong-token")
 	resp, err := http.DefaultClient.Do(req)
@@ -207,7 +206,7 @@ func TestLogEnv(t *testing.T) {
 			t.Errorf("%v should be rejected", m)
 		}
 	}
-	var nilLog *RequestLog // must be safe to call
+	var nilLog *RequestLog
 	nilLog.ToolCall("", "", "", "", nil, nil, Result{}, 0)
 }
 

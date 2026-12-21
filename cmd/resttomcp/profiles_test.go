@@ -91,15 +91,14 @@ func TestProfilesFilterListAndCall(t *testing.T) {
 	}{
 		{"tok-admin", []string{"open_tool", "read_tool", "write_tool"}},
 		{"tok-viewer", []string{"open_tool", "read_tool"}},
-		{"tok-plain", []string{"open_tool"}},  // no profile means "default"
-		{"tok-legacy", []string{"open_tool"}}, // so does the legacy bearer_token
+		{"tok-plain", []string{"open_tool"}},
+		{"tok-legacy", []string{"open_tool"}},
 	} {
 		if got := listNames(t, session(t, srv.URL, tc.token)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s sees %v, want %v", tc.token, got, tc.want)
 		}
 	}
 
-	// A tool the profile cannot use fails exactly like one that does not exist.
 	sess := session(t, srv.URL, "tok-viewer")
 	_, errHidden := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_tool"})
 	_, errMissing := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "no_such_tool"})
@@ -111,14 +110,12 @@ func TestProfilesFilterListAndCall(t *testing.T) {
 		strings.ReplaceAll(errNobody.Error(), "nobody_tool", "X") != strings.ReplaceAll(errMissing.Error(), "no_such_tool", "X") {
 		t.Errorf("errors differ:\n hidden:  %v\n missing: %v\n nobody:  %v", errHidden, errMissing, errNobody)
 	}
-	// The same call works for a profile that is allowed.
 	if _, err := session(t, srv.URL, "tok-admin").CallTool(context.Background(), &mcp.CallToolParams{Name: "write_tool"}); err != nil {
 		t.Errorf("admin call: %v", err)
 	}
 }
 
 func TestProfilesWithoutAuthAreDefault(t *testing.T) {
-	// A server with no tokens serves the "default" profile.
 	_, srv := profileRuntime(t, `
 version: 1
 tools:

@@ -29,7 +29,7 @@ func TestDeniedCallIsLoggedAndLooksUnknown(t *testing.T) {
 	if rt.Log, err = NewRequestLog(buf, func(string) string { return "" }); err != nil {
 		t.Fatal(err)
 	}
-	sess := session(t, srv.URL, "tok-viewer") // profile readonly
+	sess := session(t, srv.URL, "tok-viewer")
 	ctx := context.Background()
 	_, errDenied := sess.CallTool(ctx, &mcp.CallToolParams{Name: "write_tool"})
 	_, errUnknown := sess.CallTool(ctx, &mcp.CallToolParams{Name: "no_such_tool"})
@@ -44,7 +44,6 @@ func TestDeniedCallIsLoggedAndLooksUnknown(t *testing.T) {
 	if l["msg"] != "tool_denied" || l["agent"] != "viewer" || l["profile"] != "readonly" || l["tool"] != "write_tool" {
 		t.Errorf("unexpected denied log: %v", l)
 	}
-	// A permitted call is not logged as denied.
 	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "read_tool"}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +89,6 @@ func TestPerAgentRateLimit(t *testing.T) {
 	if r := as("noisy"); r.Outcome != "rate_limited" {
 		t.Fatalf("third call from the limited agent: outcome %q, want rate_limited", r.Outcome)
 	}
-	// The throttled call used none of the tool's budget (3 a minute, 2 spent),
-	// so another agent still gets the last one, and then the tool's own limit applies.
 	if r := as("calm"); r.IsError {
 		t.Fatalf("other agent was throttled: %v", r.Text)
 	}

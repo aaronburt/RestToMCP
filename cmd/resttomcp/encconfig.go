@@ -15,15 +15,6 @@ import (
 	"time"
 )
 
-// Encrypted config, for hosts with no persistent disk (Cloud Run and the like).
-// The config is encrypted with AES-256-GCM and published to a URL or file; the
-// server holds only the key, in its environment. GCM only decrypts a file made
-// with the same key, so a file that opens was made by someone holding the key
-// (authentic) and is unreadable to anyone else. The key is never in the config.
-//
-// File layout: magic (8) | version (8, big endian) | nonce (12) | ciphertext+tag.
-// Magic and version are authenticated, so the version cannot be altered, and
-// the server refuses to apply a version that is not newer than the running one.
 const (
 	encMagic        = "RTMCFG01"
 	envKey          = "RESTTOMCP_SERVERLESS_KEY"
@@ -36,8 +27,6 @@ const (
 	encHeaderLength = len(encMagic) + 8 + 12
 )
 
-// isEncryptedSpec says whether a --config value is an encrypted config: an
-// https URL (http only for localhost) or a local path ending in .enc.
 func isEncryptedSpec(spec string) bool {
 	return isURL(spec) || strings.HasSuffix(spec, ".enc")
 }
@@ -56,7 +45,6 @@ func parseKey(s string) ([]byte, error) {
 	return nil, errors.New("the key must be 32 random bytes, base64 encoded (make one with: resttomcp keygen)")
 }
 
-// GenerateKey returns a new random key in the form the env vars take.
 func GenerateKey() (string, error) {
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
@@ -73,7 +61,6 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(b)
 }
 
-// Encrypt seals plaintext under key, recording version.
 func Encrypt(key, plaintext []byte, version uint64) ([]byte, error) {
 	g, err := newGCM(key)
 	if err != nil {
@@ -90,8 +77,6 @@ func Encrypt(key, plaintext []byte, version uint64) ([]byte, error) {
 	return g.Seal(out, nonce, plaintext, hdr), nil
 }
 
-// Decrypt opens blob with the first key that works and returns the plaintext
-// and the version it was published as.
 func Decrypt(keys [][]byte, blob []byte) ([]byte, uint64, error) {
 	if len(blob) < encHeaderLength+16 || string(blob[:len(encMagic)]) != encMagic {
 		return nil, 0, errors.New("not an encrypted resttomcp config (wrong format or the download failed)")
@@ -111,7 +96,6 @@ func Decrypt(keys [][]byte, blob []byte) ([]byte, uint64, error) {
 	return nil, 0, fmt.Errorf("cannot decrypt the config: it was not encrypted with %s (or %s) or it was altered", envKey, envKeyPrevious)
 }
 
-// encSource fetches and decrypts the config from its URL or .enc file.
 type encSource struct {
 	spec   string
 	keys   [][]byte
@@ -169,7 +153,6 @@ func isLocalhostURL(u string) bool {
 	return isLoopback(host) || isLoopback(host+":0")
 }
 
-// Fetch returns the decrypted config text and its version.
 func (s *encSource) Fetch() ([]byte, uint64, error) {
 	blob, err := s.read()
 	if err != nil {
@@ -207,7 +190,6 @@ func (s *encSource) read() ([]byte, error) {
 	return b, nil
 }
 
-// keygen, encrypt and decrypt are the publishing side, run on your machine.
 func runKeygen() error {
 	k, err := GenerateKey()
 	if err != nil {
@@ -226,11 +208,11 @@ func runEncrypt(in, out string, version uint64, getenv func(string) string) erro
 	if err != nil {
 		return err
 	}
-	if _, err := ParseConfig(pt, in); err != nil { // never publish a config the server would reject
+	if _, err := ParseConfig(pt, in); err != nil {
 		return err
 	}
 	if version == 0 {
-		version = uint64(time.Now().Unix()) // grows with every upload, with no counter to keep
+		version = uint64(time.Now().Unix())
 	}
 	blob, err := Encrypt(key, pt, version)
 	if err != nil {

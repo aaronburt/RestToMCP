@@ -18,7 +18,6 @@ import (
 	"time"
 )
 
-// version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
 
 //go:embed default_config.yaml
@@ -102,8 +101,6 @@ func main() {
 	}
 }
 
-// warnHidden flags tools no profile can use. They are left out of tools/list
-// and cannot be called, which is easy to miss when a config is edited.
 func warnHidden(c *Config) {
 	for _, name := range c.Hidden() {
 		log.Printf("ERROR: tool %q lists no profiles, so no agent can see or call it; add a profiles list (for example %q) to expose it", name, DefaultProfile)

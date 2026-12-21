@@ -16,10 +16,8 @@ import (
 	"time"
 )
 
-// tokenTTL is how long a token from /oauth/token stays valid.
 const tokenTTL = time.Hour
 
-// codeTTL is how long an authorization code can be exchanged for a token.
 const codeTTL = time.Minute
 
 type oauthClient struct {
@@ -30,7 +28,7 @@ type oauthClient struct {
 type authCode struct {
 	client      string
 	redirectURI string
-	challenge   string // PKCE S256 challenge, "" if the client sent none
+	challenge   string
 	expires     time.Time
 }
 
@@ -39,13 +37,10 @@ type issued struct {
 	expires time.Time
 }
 
-// oauthStore holds the configured clients and the tokens issued to them.
-// Tokens live in memory only, so they stop working when the server restarts
-// and clients just ask for a new one.
 type oauthStore struct {
 	clients []oauthClient
 	mu      sync.Mutex
-	tokens  map[[32]byte]issued // keyed by SHA-256 of the token
+	tokens  map[[32]byte]issued
 	codes   map[[32]byte]authCode
 	now     func() time.Time
 }
@@ -71,8 +66,6 @@ func newOAuthStore(c *Config) (*oauthStore, error) {
 	return st, nil
 }
 
-// authenticate checks an ID and secret. It compares against every client with
-// no early exit, so timing does not reveal which part matched.
 func (s *oauthStore) authenticate(id, secret string) (oauthClient, bool) {
 	var found oauthClient
 	ok := false
@@ -95,7 +88,7 @@ func (s *oauthStore) issue(c oauthClient) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	for k, v := range s.tokens { // drop expired tokens
+	for k, v := range s.tokens {
 		if now.After(v.expires) {
 			delete(s.tokens, k)
 		}
@@ -124,8 +117,6 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": code})
 }
 
-// handleToken implements the OAuth 2.0 client credentials grant. The ID and
-// secret come from HTTP Basic auth or from the form body.
 func (s *oauthStore) handleToken(rt *Runtime) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -198,8 +189,6 @@ func (s *oauthStore) handleResource(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// authCodeEnabled reports whether any client has redirect URIs, which is what
-// turns the authorization code flow on.
 func (s *oauthStore) authCodeEnabled() bool {
 	for _, c := range s.clients {
 		if len(c.redirectURIs) > 0 {
@@ -218,11 +207,6 @@ func (s *oauthStore) clientByID(id string) (oauthClient, bool) {
 	return oauthClient{}, false
 }
 
-// handleAuthorize starts the authorization code flow. The operator configured
-// the client and its redirect URIs, so there is no sign-in page: the request is
-// approved if the client ID and redirect URI match the config. The code is
-// useless without the client secret (and the PKCE verifier, if a challenge was
-// sent), which the client must present at /oauth/token.
 func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")
@@ -238,7 +222,6 @@ func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.clientByID(q.Get("client_id"))
 	redirect := q.Get("redirect_uri")
 	if !ok || !slices.Contains(c.redirectURIs, redirect) {
-		// Never redirect to an unregistered URI.
 		http.Error(w, "invalid client_id or redirect_uri", http.StatusBadRequest)
 		return
 	}
@@ -275,7 +258,7 @@ func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	code := base64.RawURLEncoding.EncodeToString(raw)
 	s.mu.Lock()
 	now := s.now()
-	for k, v := range s.codes { // drop expired codes
+	for k, v := range s.codes {
 		if now.After(v.expires) {
 			delete(s.codes, k)
 		}
@@ -285,13 +268,11 @@ func (s *oauthStore) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	back(url.Values{"code": {code}})
 }
 
-// redeem checks an authorization code against the token request and burns it.
-// c is the client that authenticated at the token endpoint.
 func (s *oauthStore) redeem(c oauthClient, form url.Values) bool {
 	key := sha256.Sum256([]byte(form.Get("code")))
 	s.mu.Lock()
 	ac, ok := s.codes[key]
-	delete(s.codes, key) // single use, even when the checks below fail
+	delete(s.codes, key)
 	now := s.now()
 	s.mu.Unlock()
 	if !ok || now.After(ac.expires) || ac.client != c.name || ac.redirectURI != form.Get("redirect_uri") {

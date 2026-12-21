@@ -43,7 +43,7 @@ func yamlToJSONValue(t *testing.T, data []byte) any {
 	if err := yaml.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(v) // yaml.v3 gives string-keyed maps, so this is plain JSON
+	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +52,6 @@ func yamlToJSONValue(t *testing.T, data []byte) any {
 	return out
 }
 
-// Every example and the built-in default config must satisfy the schema, and
-// load with the real config loader too.
 func TestExamplesMatchSchema(t *testing.T) {
 	rs, _ := loadSchema(t)
 	files, _ := filepath.Glob("../../examples/*.yaml")
@@ -106,8 +104,6 @@ func TestSchemaRejectsBadConfigs(t *testing.T) {
 	}
 }
 
-// The schema must list exactly the keys the Go config structs read, so adding
-// an option without documenting it in the schema fails this test.
 func TestSchemaCoversEveryConfigKey(t *testing.T) {
 	_, root := loadSchema(t)
 	defs, _ := root["$defs"].(map[string]any)
@@ -175,8 +171,6 @@ func TestSchemaCoversEveryConfigKey(t *testing.T) {
 		for k := range props {
 			have = append(have, k)
 		}
-		// The shared Source type also has client_header, which config validation
-		// rejects for server tokens, so the schema leaves it out there.
 		if path == "config.server.bearer_token" || path == "config.server.agents.*" || path == "config.server.clients.*.client_secret" {
 			want = slices.DeleteFunc(want, func(k string) bool { return k == "client_header" })
 		}

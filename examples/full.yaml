@@ -35,6 +35,7 @@ defaults:
   max_response_bytes: 65536
   requests_per_minute: 5
   requests_per_hour: 60
+  cache_ttl: 0s
 
 secrets:
   ORDERS_KEY:
@@ -55,6 +56,7 @@ tools:
     max_response_bytes: 32768
     requests_per_minute: 10
     requests_per_hour: 100
+    cache_ttl: 30s
     params:
       status:
         type: string

@@ -29,49 +29,30 @@ type Config struct {
 }
 
 type ServerCfg struct {
-	Name        string  `yaml:"name"`
-	Listen      string  `yaml:"listen"`
-	BearerToken *Source `yaml:"bearer_token"`
-	// Agents gives each agent its own bearer token, so the request log can say
-	// which one made a call. The map key is the agent's name.
-	Agents map[string]AgentCfg `yaml:"agents"`
-	// Clients are OAuth client-credentials clients (client ID and secret), for
-	// MCP clients that connect that way. Each swaps its ID and secret at
-	// /oauth/token for a short-lived bearer token. The map key is the name shown
-	// in logs, and shares its namespace with Agents.
-	Clients map[string]ClientCfg `yaml:"clients"`
-	// UnsafeNoAuth lets the server listen on a non-loopback address with no
-	// bearer token at all. Only for hosts where something else in front already
-	// decides who may call it (for example Cloud Run with IAM).
-	UnsafeNoAuth bool `yaml:"unsafe_no_auth"`
+	Name         string               `yaml:"name"`
+	Listen       string               `yaml:"listen"`
+	BearerToken  *Source              `yaml:"bearer_token"`
+	Agents       map[string]AgentCfg  `yaml:"agents"`
+	Clients      map[string]ClientCfg `yaml:"clients"`
+	UnsafeNoAuth bool                 `yaml:"unsafe_no_auth"`
 }
 
-// AgentCfg is an agent's token plus the profile that decides which tools it
-// can see. An empty profile means DefaultProfile.
 type AgentCfg struct {
-	Source  `yaml:",inline"`
-	Profile string `yaml:"profile"`
-	// Optional limits on this agent's calls across all tools, on top of each
-	// tool's own limits. 0 or unset means no limit for the agent.
-	RequestsPerMinute int `yaml:"requests_per_minute"`
-	RequestsPerHour   int `yaml:"requests_per_hour"`
-}
-
-// ClientCfg is an OAuth client: a public client ID, a secret held in the
-// environment or a file, and the profile and limits its tokens get.
-type ClientCfg struct {
-	ClientID          string `yaml:"client_id"`
-	Secret            Source `yaml:"client_secret"`
+	Source            `yaml:",inline"`
 	Profile           string `yaml:"profile"`
 	RequestsPerMinute int    `yaml:"requests_per_minute"`
 	RequestsPerHour   int    `yaml:"requests_per_hour"`
-	// RedirectURIs turns on the authorization code flow for this client: the
-	// only URIs /oauth/authorize will send a code to, matched exactly.
-	RedirectURIs []string `yaml:"redirect_uris"`
 }
 
-// DefaultProfile is the profile of the legacy bearer_token, of agents that name
-// no profile, and of callers when the server needs no token at all.
+type ClientCfg struct {
+	ClientID          string   `yaml:"client_id"`
+	Secret            Source   `yaml:"client_secret"`
+	Profile           string   `yaml:"profile"`
+	RequestsPerMinute int      `yaml:"requests_per_minute"`
+	RequestsPerHour   int      `yaml:"requests_per_hour"`
+	RedirectURIs      []string `yaml:"redirect_uris"`
+}
+
 const DefaultProfile = "default"
 
 type Defaults struct {
@@ -79,18 +60,18 @@ type Defaults struct {
 	MaxResponseBytes  int           `yaml:"max_response_bytes"`
 	RequestsPerMinute int           `yaml:"requests_per_minute"`
 	RequestsPerHour   int           `yaml:"requests_per_hour"`
+	CacheTTL          time.Duration `yaml:"cache_ttl"`
 }
 
 type ToolCfg struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
-	// Profiles lists who may use the tool. A tool with none is hidden from
-	// every caller, so access is always granted on purpose.
+	Name              string               `yaml:"name"`
+	Description       string               `yaml:"description"`
 	Profiles          []string             `yaml:"profiles"`
 	Timeout           *time.Duration       `yaml:"timeout"`
 	MaxResponseBytes  *int                 `yaml:"max_response_bytes"`
 	RequestsPerMinute *int                 `yaml:"requests_per_minute"`
 	RequestsPerHour   *int                 `yaml:"requests_per_hour"`
+	CacheTTL          *time.Duration       `yaml:"cache_ttl"`
 	Params            map[string]*ParamCfg `yaml:"params"`
 	Request           RequestCfg           `yaml:"request"`
 	Response          ResponseCfg          `yaml:"response"`
@@ -135,7 +116,6 @@ func LoadConfig(path string) (*Config, error) {
 	return ParseConfig(data, path)
 }
 
-// ParseConfig parses and validates config text; name is only used in errors.
 func ParseConfig(data []byte, name string) (*Config, error) {
 	var c Config
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
@@ -170,6 +150,9 @@ func (c *Config) validate() error {
 	}
 	if c.Defaults.RequestsPerMinute < 0 || c.Defaults.RequestsPerHour < 0 {
 		return fmt.Errorf("defaults: rate limits cannot be negative")
+	}
+	if c.Defaults.CacheTTL < 0 {
+		return fmt.Errorf("defaults: cache_ttl cannot be negative")
 	}
 	for name, s := range c.Secrets {
 		if err := s.check(); err != nil {
@@ -259,8 +242,6 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// Profiles lists every profile a caller can have: "default" plus each one an
-// agent is assigned.
 func (c *Config) Profiles() []string {
 	set := map[string]bool{DefaultProfile: true}
 	for _, a := range c.Server.Agents {
@@ -281,8 +262,6 @@ func (c *Config) Profiles() []string {
 	return out
 }
 
-// Hidden returns the names of tools that list no profiles. No caller can see or
-// call them.
 func (c *Config) Hidden() []string {
 	var out []string
 	for _, t := range c.Tools {
@@ -328,6 +307,9 @@ func (t *ToolCfg) validate(c *Config) error {
 		if p != nil && *p < 0 {
 			return fmt.Errorf("rate limits cannot be negative")
 		}
+	}
+	if t.CacheTTL != nil && *t.CacheTTL < 0 {
+		return fmt.Errorf("cache_ttl cannot be negative")
 	}
 	for name, p := range t.Params {
 		if p == nil {

@@ -14,15 +14,6 @@ import (
 	"time"
 )
 
-// Request logging is controlled by environment variables (see .env.example):
-//
-//	LOG_REQUESTS  true|false  log every tool call to stdout (default true)
-//	LOG_FORMAT    json|text   one JSON object per line, or key=value (default json)
-//	LOG_ARGS      true|false  include the tool arguments (default true)
-//
-// Secrets are never written: known secret values and bearer tokens are
-// replaced with *** in the logged arguments, and tokens are never logged.
-
 const maxLoggedArgs = 1024
 
 type RequestLog struct {
@@ -31,8 +22,6 @@ type RequestLog struct {
 	withArgs bool
 }
 
-// NewRequestLog reads the LOG_* settings. It returns nil when logging is off;
-// every method is safe to call on a nil *RequestLog.
 func NewRequestLog(w io.Writer, getenv func(string) string) (*RequestLog, error) {
 	on, err := envBool(getenv, "LOG_REQUESTS", true)
 	if err != nil {
@@ -70,8 +59,6 @@ func envBool(getenv func(string) string, key string, def bool) (bool, error) {
 	return b, nil
 }
 
-// ToolCall records one tool call. agent is the label of the bearer token that
-// made it and profile the profile it holds; client is the self-reported MCP client name and version, if any.
 func (rl *RequestLog) ToolCall(agent, profile, client, tool string, rawArgs json.RawMessage, secrets []string, r Result, took time.Duration) {
 	if rl == nil {
 		return
@@ -85,6 +72,9 @@ func (rl *RequestLog) ToolCall(agent, profile, client, tool string, rawArgs json
 		"status", r.Status,
 		"duration_ms", took.Milliseconds(),
 	}
+	if r.Cached {
+		attrs = append(attrs, "cached", true)
+	}
 	if rl.withArgs {
 		attrs = append(attrs, "args", rl.args(rawArgs, secrets))
 	}
@@ -94,8 +84,6 @@ func (rl *RequestLog) ToolCall(agent, profile, client, tool string, rawArgs json
 	rl.l.Info("tool_call", attrs...)
 }
 
-// ToolDenied records a call to a tool that exists but is not allowed for the
-// caller's profile. The caller still sees the plain unknown-tool error.
 func (rl *RequestLog) ToolDenied(agent, profile, tool string) {
 	if rl == nil {
 		return
@@ -103,8 +91,6 @@ func (rl *RequestLog) ToolDenied(agent, profile, tool string) {
 	rl.l.Warn("tool_denied", "agent", agent, "profile", profile, "tool", tool)
 }
 
-// AuthRejected records a request that failed bearer authentication. The
-// presented token is never logged.
 func (rl *RequestLog) AuthRejected(r *http.Request) {
 	if rl == nil {
 		return
@@ -116,8 +102,6 @@ func (rl *RequestLog) AuthRejected(r *http.Request) {
 	rl.l.Warn("auth_rejected", "remote", host, "path", r.URL.Path)
 }
 
-// args returns the arguments with secrets masked, as raw JSON when it is small
-// and valid (so JSON logs nest properly), otherwise as a truncated string.
 func (rl *RequestLog) args(raw json.RawMessage, secrets []string) any {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -154,16 +138,12 @@ func truncate(s string, n int) string {
 
 type callerKey struct{}
 
-// Caller is the authenticated agent behind a request and its profile.
 type Caller struct{ Agent, Profile string }
 
-// WithCaller returns ctx carrying the authenticated caller.
 func WithCaller(ctx context.Context, c Caller) context.Context {
 	return context.WithValue(ctx, callerKey{}, c)
 }
 
-// callerFrom returns the caller in ctx. A request that needed no token has the
-// default profile and no agent name.
 func callerFrom(ctx context.Context) Caller {
 	if c, ok := ctx.Value(callerKey{}).(Caller); ok {
 		return c
@@ -171,7 +151,6 @@ func callerFrom(ctx context.Context) Caller {
 	return Caller{Profile: DefaultProfile}
 }
 
-// secretValues lists every value that must never reach the log.
 func (rt *Runtime) secretValues(header http.Header) []string {
 	var out []string
 	for _, v := range rt.Secrets {
