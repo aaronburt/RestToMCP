@@ -35,6 +35,7 @@ func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 			took := time.Since(start)
 			caller := callerFrom(ctx)
 			rt.Metrics.RecordCall(t.Cfg.Name, caller.Agent, r, took)
+			rt.recordRecent(caller, t.Cfg.Name, req.Params.Arguments, rt.secretValues(header), r, took)
 			if rt.Log != nil {
 				rt.Log.ToolCall(caller.Agent, caller.Profile, clientName(req.ClientInfo()), t.Cfg.Name,
 					req.Params.Arguments, rt.secretValues(header), r, took)
@@ -96,6 +97,10 @@ func (rt *Runtime) Handler() http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	if rt.metricsToken != "" {
 		mux.HandleFunc("/metrics", rt.metricsHandler)
+	}
+	if rt.adminToken != "" {
+		mux.HandleFunc("/admin", rt.adminHandler)
+		mux.HandleFunc("/admin/api/state", rt.adminHandler)
 	}
 	if rt.oauth != nil {
 		mux.HandleFunc("/oauth/token", rt.oauth.handleToken(rt))
