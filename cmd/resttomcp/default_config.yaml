@@ -12,7 +12,7 @@ server:
   # UNSAFE: skips bearer auth when listening beyond loopback. Only if something
   # in front (e.g. Cloud Run IAM) already authenticates callers.
   # unsafe_no_auth: true
-  # Give each agent its own token and a profile (see README, "Profiles").
+  # Give each agent its own token and a profile (see docs/authentication.md).
   # agents:
   #   claude-desktop:
   #     env: TOKEN_CLAUDE_DESKTOP
