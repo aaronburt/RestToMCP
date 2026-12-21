@@ -25,7 +25,7 @@ var defaultConfig []byte
 
 const usage = `usage:
   resttomcp serve [--config tools.yaml] [--listen addr]
-  resttomcp check [--config tools.yaml]
+  resttomcp check [--config tools.yaml] [--tool name [--args '{"key":"value"}']]
   resttomcp keygen
   resttomcp encrypt [--config tools.yaml] [--out tools.enc] [--version N]
   resttomcp decrypt [--config tools.enc]
@@ -33,7 +33,10 @@ const usage = `usage:
 --config may also be an https URL or a .enc file holding a config made with
 encrypt. The server then needs RESTTOMCP_SERVERLESS_KEY, polls for newer
 versions and applies them live (for hosts such as Cloud Run with no disk).
-Otherwise, if the config file does not exist, serve and check write a default.`
+Otherwise, if the config file does not exist, serve and check write a default.
+
+check --tool NAME is a dry run: it shows the exact request that tool would send
+for --args, with secrets shown as {{ secrets.NAME }}, and calls nothing.`
 
 func main() {
 	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "check", "keygen", "encrypt", "decrypt"}, os.Args[1]) {
@@ -44,6 +47,8 @@ func main() {
 	path := fs.String("config", "tools.yaml", "path to the YAML config")
 	listen := fs.String("listen", "", "listen address, overrides the config")
 	out := fs.String("out", "tools.enc", "encrypt: where to write the encrypted config")
+	tool := fs.String("tool", "", "check: dry run this tool, showing the request it would send")
+	toolArgs := fs.String("args", "", "check: JSON object of arguments for --tool")
 	ver := fs.Uint64("version", 0, "encrypt: version to publish as (default: the current time, so it only grows)")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() > 0 {
@@ -97,6 +102,13 @@ func main() {
 	}
 	warnHidden(cfg)
 	if os.Args[1] == "check" {
+		if *tool != "" {
+			fatal(dryRun(os.Stdout, rt, *tool, *toolArgs))
+			return
+		}
+		if *toolArgs != "" {
+			log.Fatal("--args needs --tool")
+		}
 		check(rt)
 		return
 	}
@@ -136,7 +148,8 @@ func check(rt *Runtime) {
 		if ps := rt.Tools[n].Cfg.Profiles; len(ps) > 0 {
 			profiles = strings.Join(ps, ", ")
 		}
-		fmt.Printf("tool %s (profiles: %s)\n  %s\n", n, profiles, b)
+		r := rt.Tools[n].Cfg.Request
+		fmt.Printf("tool %s (profiles: %s)\n  calls %s %s\n  %s\n", n, profiles, r.Method, r.URL, b)
 	}
 	fmt.Printf("ok: %d tool(s), %d hidden\n", len(names), len(rt.Cfg.Hidden()))
 }
