@@ -146,7 +146,13 @@ func serve(rt *Runtime, src *encSource, cfgVersion uint64) error {
 		log.Printf("WARNING: server.unsafe_no_auth is set, so anyone who can reach %s can call every tool without a token; only use this behind something that authenticates callers", addr)
 	}
 	live := NewLive(rt, src, cfgVersion)
-	srv := &http.Server{Addr: addr, Handler: live, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           live,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if src != nil {

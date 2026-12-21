@@ -140,3 +140,71 @@ func TestUnsafeNoAuthConflictsWithTokens(t *testing.T) {
 		t.Fatalf("want ok with flag set, got %v", err)
 	}
 }
+
+func TestCheckRedirect(t *testing.T) {
+	fn := checkRedirect("api.example.com", "https")
+	for _, tc := range []struct {
+		name    string
+		nextURL string
+		viaLen  int
+		wantErr bool
+	}{
+		{"same host https", "https://api.example.com/v2", 1, false},
+		{"https downgrade to http", "http://api.example.com/v2", 1, true},
+		{"different host", "https://other.example.com/v2", 1, true},
+		{"too many redirects", "https://api.example.com/v2", 6, true},
+	} {
+		req, err := http.NewRequest(http.MethodGet, tc.nextURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		via := make([]*http.Request, tc.viaLen)
+		got := fn(req, via)
+		if tc.wantErr && got != http.ErrUseLastResponse {
+			t.Errorf("%s: got %v, want http.ErrUseLastResponse", tc.name, got)
+		}
+		if !tc.wantErr && got != nil {
+			t.Errorf("%s: got unexpected error %v", tc.name, got)
+		}
+	}
+
+	upgrade := checkRedirect("api.example.com", "http")
+	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/v2", nil)
+	if err := upgrade(req, make([]*http.Request, 1)); err != nil {
+		t.Errorf("http->https upgrade on same host: got %v, want nil", err)
+	}
+}
+
+func TestMakeMaskerLongestFirst(t *testing.T) {
+	mask := makeMasker(map[string]string{
+		"SHORT": "abc",
+		"LONG":  "abcdef",
+		"EMPTY": "",
+	})
+	if got := mask("token=abcdef and abc"); got != "token=*** and ***" {
+		t.Fatalf("got %q, want %q", got, "token=*** and ***")
+	}
+}
+
+func TestClassifyContentType(t *testing.T) {
+	for _, tc := range []struct {
+		ct          string
+		wantJSON    bool
+		wantAllowed bool
+	}{
+		{"application/json", true, true},
+		{"Application/JSON; charset=utf-8", true, true},
+		{"application/vnd.api+json", true, true},
+		{"TEXT/PLAIN; charset=utf-8", false, true},
+		{"", false, true},
+		{"application/octet-stream", false, false},
+		{"image/png", false, false},
+		{"invalid///header", false, false},
+	} {
+		gotJSON, gotAllowed := classifyContentType(tc.ct)
+		if gotJSON != tc.wantJSON || gotAllowed != tc.wantAllowed {
+			t.Errorf("classifyContentType(%q) = (json=%v, allowed=%v), want (json=%v, allowed=%v)",
+				tc.ct, gotJSON, gotAllowed, tc.wantJSON, tc.wantAllowed)
+		}
+	}
+}
