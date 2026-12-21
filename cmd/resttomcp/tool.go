@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -245,14 +246,7 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	if ok, wait := rt.allow(callerFrom(ctx).Agent, t); !ok {
 		return reject("rate_limited", "rate limit reached, try again in %d seconds", int(wait.Seconds())+1)
 	}
-	mask := func(s string) string {
-		for _, v := range vals.Secrets {
-			if v != "" {
-				s = strings.ReplaceAll(s, v, "***")
-			}
-		}
-		return s
-	}
+	mask := makeMasker(vals.Secrets)
 
 	req, err := t.buildRequest(ctx, vals)
 	if err != nil {
@@ -262,14 +256,8 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 	defer cancel()
 	req = req.WithContext(ctx)
 
-	host := req.URL.Host
 	client := *rt.Client
-	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if r.URL.Host != host || len(via) > 5 {
-			return http.ErrUseLastResponse
-		}
-		return nil
-	}
+	client.CheckRedirect = checkRedirect(req.URL.Host, req.URL.Scheme)
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -297,8 +285,8 @@ func (rt *Runtime) Call(ctx context.Context, t *Tool, rawArgs json.RawMessage, h
 		return r
 	}
 	ct := resp.Header.Get("Content-Type")
-	isJSON := strings.Contains(ct, "json")
-	if !isJSON && !strings.HasPrefix(ct, "text/") && ct != "" {
+	isJSON, allowed := classifyContentType(ct)
+	if !allowed {
 		r := fail("upstream returned unsupported content type %q", ct)
 		r.Status = resp.StatusCode
 		return r
@@ -392,4 +380,51 @@ func (t *Tool) buildRequest(ctx context.Context, v *Values) (*http.Request, erro
 		}
 	}
 	return req, nil
+}
+
+func makeMasker(secrets map[string]string) func(string) string {
+	vals := make([]string, 0, len(secrets))
+	for _, v := range secrets {
+		if v != "" {
+			vals = append(vals, v)
+		}
+	}
+	slices.SortFunc(vals, func(a, b string) int {
+		if d := len(b) - len(a); d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	return func(s string) string {
+		for _, v := range vals {
+			s = strings.ReplaceAll(s, v, "***")
+		}
+		return s
+	}
+}
+
+func checkRedirect(host, scheme string) func(*http.Request, []*http.Request) error {
+	return func(r *http.Request, via []*http.Request) error {
+		if r.URL.Host != host || len(via) > 5 {
+			return http.ErrUseLastResponse
+		}
+		if strings.EqualFold(scheme, "https") && !strings.EqualFold(r.URL.Scheme, "https") {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+}
+
+func classifyContentType(ct string) (isJSON, allowed bool) {
+	if ct == "" {
+		return false, true
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false, false
+	}
+	if strings.Contains(mediaType, "json") {
+		return true, true
+	}
+	return false, strings.HasPrefix(mediaType, "text/")
 }
