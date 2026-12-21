@@ -200,9 +200,6 @@ func runKeygen() error {
 	return nil
 }
 
-// encryptionKey picks the key for encrypt. The environment variable wins; then
-// an existing key file; otherwise a new key is made and saved to keyFile, so a
-// first run needs no separate keygen step. A key file is never overwritten.
 func encryptionKey(keyFile string, getenv func(string) string) (key []byte, created bool, err error) {
 	if v := getenv(envKey); strings.TrimSpace(v) != "" {
 		key, err = parseKey(v)

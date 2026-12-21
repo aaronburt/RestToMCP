@@ -221,7 +221,6 @@ func TestEncryptMakesAndReusesKeyFile(t *testing.T) {
 	}
 	first, _ := os.ReadFile(keyFile)
 
-	// A second run reuses the key, so the server key stays valid.
 	os.WriteFile(in, testYAML("b"), 0o600)
 	if err := runEncrypt(in, out, keyFile, 2, none); err != nil {
 		t.Fatal(err)
@@ -238,7 +237,6 @@ func TestEncryptMakesAndReusesKeyFile(t *testing.T) {
 		t.Fatalf("%q %d %v", pt, v, err)
 	}
 
-	// The environment variable takes priority over the key file.
 	other := mustKeyStr(t)
 	if err := runEncrypt(in, out, keyFile, 3, func(k string) string { return map[string]string{envKey: other}[k] }); err != nil {
 		t.Fatal(err)
@@ -247,7 +245,6 @@ func TestEncryptMakesAndReusesKeyFile(t *testing.T) {
 		t.Error("key file changed although the env key was used")
 	}
 
-	// A bad config must not leave a new key file behind.
 	bad := filepath.Join(dir, "bad.key")
 	os.WriteFile(in, []byte("version: 2\n"), 0o600)
 	if err := runEncrypt(in, out, bad, 4, none); err == nil {
@@ -257,7 +254,6 @@ func TestEncryptMakesAndReusesKeyFile(t *testing.T) {
 		t.Error("key file made for a config that was rejected")
 	}
 
-	// A corrupt key file is an error, not a silent new key.
 	os.WriteFile(in, testYAML("c"), 0o600)
 	os.WriteFile(bad, []byte("nope"), 0o600)
 	if err := runEncrypt(in, out, bad, 5, none); err == nil {
