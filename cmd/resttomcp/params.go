@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"unicode/utf8"
 )
-
-var _ = regexp.MustCompile
 
 func (p *ParamCfg) norm(v any) (any, error) {
 	switch p.Type {
@@ -57,32 +54,41 @@ func (p *ParamCfg) norm(v any) (any, error) {
 	return nil, fmt.Errorf("unknown type")
 }
 
-func (p *ParamCfg) check(v any) error {
+func (p *ParamCfg) checkNorm(v any) (any, error) {
 	n, err := p.norm(v)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch x := n.(type) {
 	case string:
 		l := utf8.RuneCountInString(x)
 		if p.MinLength != nil && l < *p.MinLength {
-			return fmt.Errorf("must be at least %d characters", *p.MinLength)
+			return nil, fmt.Errorf("must be at least %d characters", *p.MinLength)
 		}
 		if p.MaxLength != nil && l > *p.MaxLength {
-			return fmt.Errorf("must be at most %d characters", *p.MaxLength)
+			return nil, fmt.Errorf("must be at most %d characters", *p.MaxLength)
 		}
 		if len(p.Enum) > 0 && !slices.Contains(p.Enum, x) {
-			return fmt.Errorf("must be one of %v", p.Enum)
+			return nil, fmt.Errorf("must be one of %v", p.Enum)
 		}
 		if p.re != nil && !p.re.MatchString(x) {
-			return fmt.Errorf("does not match the allowed format")
+			return nil, fmt.Errorf("does not match the allowed format")
 		}
 	case int64:
-		return p.checkRange(float64(x))
+		if err := p.checkRange(float64(x)); err != nil {
+			return nil, err
+		}
 	case float64:
-		return p.checkRange(x)
+		if err := p.checkRange(x); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return n, nil
+}
+
+func (p *ParamCfg) check(v any) error {
+	_, err := p.checkNorm(v)
+	return err
 }
 
 func (p *ParamCfg) checkRange(f float64) error {
@@ -159,10 +165,11 @@ func (t *ToolCfg) validateArgs(args map[string]any) (map[string]any, error) {
 				continue
 			}
 		}
-		if err := p.check(v); err != nil {
+		n, err := p.checkNorm(v)
+		if err != nil {
 			return nil, fmt.Errorf("argument %q %v", name, err)
 		}
-		out[name], _ = p.norm(v)
+		out[name] = n
 	}
 	return out, nil
 }

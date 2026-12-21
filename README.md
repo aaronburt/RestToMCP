@@ -143,7 +143,7 @@ server:
 
 The key is the name shown as `agent` in the request log. `profile` and the rate limits work as they do for agents, and `clients` can be used alongside `bearer_token` and `agents`. The client ID is not secret; the secret must be set and is never logged.
 
-A client swaps its ID and secret for a bearer token at `POST /oauth/token` (OAuth 2.0 client credentials grant, credentials by HTTP Basic or in the form body). The token lasts one hour, is kept in memory, and is used as `Authorization: Bearer <token>` on `/mcp`. Discovery documents are served at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`. Behind a proxy, send `X-Forwarded-Proto` so the URLs say `https`. Use TLS: the secret crosses the network. 
+A client swaps its ID and secret for a bearer token at `POST /oauth/token` (OAuth 2.0 client credentials grant, credentials by HTTP Basic or in the form body). The token lasts one hour, is kept in memory, and is used as `Authorization: Bearer <token>` on `/mcp`. Discovery documents are served at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`. Behind a proxy, set `server.public_url` (recommended, e.g. `https://mcp.example.com`) or send `X-Forwarded-Proto` so the URLs say `https` without trusting incoming `Host` headers. Use TLS: the secret crosses the network.
 
 ### Authorization code flow (Gemini Enterprise and similar)
 
@@ -161,7 +161,7 @@ server:
         - https://connector.example.com/oauth/callback  # the redirect URL your connector shows
 ```
 
-Then set the connector's Authorization URL to `https://<host>/oauth/authorize` and its Token URL to `https://<host>/oauth/token`, with the client ID and secret (HTTP Basic or form body both work). PKCE is supported: send `code_challenge` with `code_challenge_method=S256` and the matching `code_verifier` at the token step; it is optional, but use it if the connector offers it. There is no sign-in page: `/oauth/authorize` approves any request whose client ID and redirect URL match the config, and the one-minute, single-use code is worthless without the client secret. Clients without `redirect_uris` keep client credentials only.
+Then set the connector's Authorization URL to `https://<host>/oauth/authorize` and its Token URL to `https://<host>/oauth/token`, with the client ID and secret (HTTP Basic or form body both work). PKCE with `S256` is required: send `code_challenge` with `code_challenge_method=S256` and the matching `code_verifier` at the token step. There is no sign-in page: `/oauth/authorize` approves any request whose client ID and redirect URL match the config, and the one-minute, single-use code is worthless without the client secret. Clients without `redirect_uris` keep client credentials only.
 
 ## Profiles
 
