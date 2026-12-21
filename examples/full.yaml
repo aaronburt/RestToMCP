@@ -1,5 +1,5 @@
-# Every option RestToMCP understands, in one file. Copy what you need.
-# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json
+# Every option Rest to MCP understands, in one file. Copy what you need.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/rest-to-mcp/main/schema/resttomcp.schema.json
 version: 1
 
 instructions: |

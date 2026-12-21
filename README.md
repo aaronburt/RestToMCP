@@ -1,22 +1,22 @@
-# RestToMCP
+# Rest to MCP
 
-[![Release](https://img.shields.io/github/v/release/aaronburt/RestToMCP)](https://github.com/aaronburt/RestToMCP/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/aaronburt/RestToMCP/release.yml?branch=main)](https://github.com/aaronburt/RestToMCP/actions/workflows/release.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/aaronburt/RestToMCP)](go.mod)
-[![License](https://img.shields.io/github/license/aaronburt/RestToMCP)](LICENSE)
-[![Docker](https://img.shields.io/badge/ghcr.io-aaronburt%2Fresttomcp-2496ED?logo=docker&logoColor=white)](https://github.com/aaronburt/RestToMCP/pkgs/container/resttomcp)
+[![Release](https://img.shields.io/github/v/release/aaronburt/rest-to-mcp)](https://github.com/aaronburt/rest-to-mcp/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/aaronburt/rest-to-mcp/release.yml?branch=main)](https://github.com/aaronburt/rest-to-mcp/actions/workflows/release.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/aaronburt/rest-to-mcp)](go.mod)
+[![License](https://img.shields.io/github/license/aaronburt/rest-to-mcp)](LICENSE)
+[![Docker](https://img.shields.io/badge/ghcr.io-aaronburt%2Frest--to--mcp-2496ED?logo=docker&logoColor=white)](https://github.com/aaronburt/rest-to-mcp/pkgs/container/rest-to-mcp)
 
 Give an AI agent only the API calls it needs.
 
 List tools in a YAML file. Each one is a single HTTP request. The agent sees a name and typed parameters, never the URL or your keys.
 
 ```
-Agent  ── MCP ──▶  RestToMCP  ── HTTP + your key ──▶  REST API
+Agent  ── MCP ──▶  Rest to MCP  ── HTTP + your key ──▶  REST API
 ```
 
 ## Quick start
 
-Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/RestToMCP/releases/latest), each scanned with VirusTotal (links in the release notes), and the image is `ghcr.io/aaronburt/resttomcp:latest`.
+Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/aaronburt/rest-to-mcp/releases/latest), each scanned with VirusTotal (links in the release notes), and the image is `ghcr.io/aaronburt/rest-to-mcp:latest`.
 
 Copy `cmd/resttomcp/default_config.yaml` to `tools.yaml`, add `bearer_token: { env: MCP_TOKEN }` under `server:`, and copy `.env.example` to `.env` with a long random `MCP_TOKEN`, then start it:
 
@@ -80,8 +80,8 @@ env:
 Binaries and the image are built by GitHub Actions from this repo and carry signed [build provenance](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Check them with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify resttomcp-linux-amd64 -R aaronburt/RestToMCP
-gh attestation verify oci://ghcr.io/aaronburt/resttomcp:latest -R aaronburt/RestToMCP
+gh attestation verify resttomcp-linux-amd64 -R aaronburt/rest-to-mcp
+gh attestation verify oci://ghcr.io/aaronburt/rest-to-mcp:latest -R aaronburt/rest-to-mcp
 ```
 
 Each release also has a `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`).
@@ -241,7 +241,7 @@ To save quota on free or rate-limited APIs, set `cache_ttl` (a Go duration such 
 [`schema/resttomcp.schema.json`](schema/resttomcp.schema.json) is a JSON Schema listing every option with its description and default. Editors with the YAML language server (VS Code's YAML extension and others) use it for completion and checking when the config starts with:
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aaronburt/rest-to-mcp/main/schema/resttomcp.schema.json
 ```
 
 [`examples/full.yaml`](examples/full.yaml) uses every option. Tests keep the schema in step with the code: they validate all examples against it and fail if the config gains a key the schema doesn't list.

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/aaronburt/RestToMCP/main/schema/resttomcp.schema.json",
-  "title": "RestToMCP config",
-  "description": "Config file (tools.yaml) for RestToMCP, an MCP server that exposes a hand-picked set of REST API calls as tools. Each tool maps MCP arguments to one HTTP request. Every key is optional unless marked required; unknown keys are rejected. Validate a config with `resttomcp check`.",
+  "$id": "https://raw.githubusercontent.com/aaronburt/rest-to-mcp/main/schema/resttomcp.schema.json",
+  "title": "Rest to MCP config",
+  "description": "Config file (tools.yaml) for Rest to MCP, an MCP server that exposes a hand-picked set of REST API calls as tools. Each tool maps MCP arguments to one HTTP request. Every key is optional unless marked required; unknown keys are rejected. Validate a config with `resttomcp check`.",
   "type": "object",
   "additionalProperties": false,
   "required": [

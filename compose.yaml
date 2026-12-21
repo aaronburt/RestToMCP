@@ -1,6 +1,6 @@
 services:
   resttomcp:
-    image: ghcr.io/aaronburt/resttomcp:latest
+    image: ghcr.io/aaronburt/rest-to-mcp:latest
     container_name: resttomcp
     restart: unless-stopped
     ports:  # 127.0.0.1 = local only; use "8080:8080" to expose externally

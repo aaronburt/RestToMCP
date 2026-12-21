@@ -1,4 +1,5 @@
 /resttomcp
+/cmd/resttomcp/resttomcp
 *.exe
 *.test
 tools.yaml*
