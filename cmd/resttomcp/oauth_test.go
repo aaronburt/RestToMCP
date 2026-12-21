@@ -268,3 +268,45 @@ func TestPublicURL(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthTokenThrottling(t *testing.T) {
+	t.Setenv("CLIENT_SECRET", "s3cret")
+	rt, srv := profileRuntime(t, oauthCfg)
+	now := time.Now().Add(time.Second)
+	rt.oauth.now = func() time.Time { return now }
+	grant := url.Values{"grant_type": {"client_credentials"}}
+
+	for i := 0; i < oauthFailBurst; i++ {
+		if code, body := tokenReq(t, srv.URL, grant, "abc123", "wrong"); code != http.StatusUnauthorized || body["error"] != "invalid_client" {
+			t.Fatalf("attempt %d: got %d %v, want 401 invalid_client", i+1, code, body)
+		}
+	}
+
+	req, _ := http.NewRequest("POST", srv.URL+"/oauth/token", strings.NewReader(grant.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("abc123", "s3cret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("throttled attempt: got %d, want 429", resp.StatusCode)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 429")
+	}
+
+	now = now.Add(oauthFailInterval)
+	if code, body := tokenReq(t, srv.URL, grant, "abc123", "s3cret"); code != http.StatusOK || body["access_token"] == "" {
+		t.Fatalf("after backoff: got %d %v, want 200", code, body)
+	}
+
+	st := &oauthStore{fails: map[string]*failBucket{}, now: func() time.Time { return now }}
+	for i := 0; i < maxOAuthFailKeys+5; i++ {
+		st.recordTokenFail(strings.Repeat("x", 1) + string(rune(i/256+65)) + string(rune(i%256+65)) + time.Duration(i).String())
+	}
+	if len(st.fails) > maxOAuthFailKeys {
+		t.Fatalf("fails map len = %d, exceeds cap %d", len(st.fails), maxOAuthFailKeys)
+	}
+}
