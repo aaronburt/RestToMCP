@@ -62,6 +62,8 @@ tools:
     requests_per_hour: 100
     cache_ttl: 30s
     retries: 2
+    hints:
+      open_world: true
     params:
       status:
         type: string

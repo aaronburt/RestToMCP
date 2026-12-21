@@ -24,6 +24,7 @@ func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 			Name:        t.Cfg.Name,
 			Description: t.Cfg.Description,
 			InputSchema: t.Cfg.inputSchema(),
+			Annotations: t.Cfg.annotations(),
 		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var header http.Header
 			if req.Extra != nil {

@@ -412,6 +412,29 @@
             "minimum": 0,
             "description": "Overrides defaults.retries for this tool. Number of retries on transient GET errors (HTTP 429, 502, 503, 504 or network errors), honoring Retry-After (capped at 5s). Set to 0 to opt out of a non-zero default."
           },
+          "hints": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Overrides for the MCP tool hints that clients use to decide when to ask the user before a call. By default they come from request.method: GET is read-only; PUT and DELETE are destructive and idempotent; POST and PATCH are destructive and not idempotent. Every tool is open_world unless you say otherwise. Hints are advisory: they do not block calls.",
+            "properties": {
+              "read_only": {
+                "type": "boolean",
+                "description": "The tool does not change anything upstream. Only allowed when request.method is GET or POST (for example a search endpoint that uses POST). Defaults to true for GET, false otherwise."
+              },
+              "destructive": {
+                "type": "boolean",
+                "description": "The tool may delete or overwrite data, not only add to it. Ignored for read-only tools; cannot be true when read_only is true. Defaults to true for any tool that is not read-only."
+              },
+              "idempotent": {
+                "type": "boolean",
+                "description": "Calling the tool again with the same arguments has no further effect. Defaults to true for GET, PUT and DELETE, false for POST and PATCH."
+              },
+              "open_world": {
+                "type": "boolean",
+                "description": "The tool reaches an open set of outside entities (any third-party API). Set to false for a closed system you fully control. Defaults to true."
+              }
+            }
+          },
           "params": {
             "type": "object",
             "description": "Arguments the model must or may supply. Each is validated before anything is sent upstream. Use them in the request as `{{ params.NAME }}`.",
