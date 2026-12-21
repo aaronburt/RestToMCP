@@ -31,10 +31,12 @@ func (rt *Runtime) MCPServer(profile string) *mcp.Server {
 			}
 			start := time.Now()
 			r := rt.Call(ctx, t, req.Params.Arguments, header)
+			took := time.Since(start)
+			caller := callerFrom(ctx)
+			rt.Metrics.RecordCall(t.Cfg.Name, caller.Agent, r, took)
 			if rt.Log != nil {
-				caller := callerFrom(ctx)
 				rt.Log.ToolCall(caller.Agent, caller.Profile, clientName(req.ClientInfo()), t.Cfg.Name,
-					req.Params.Arguments, rt.secretValues(header), r, time.Since(start))
+					req.Params.Arguments, rt.secretValues(header), r, took)
 			}
 			out := &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: r.Text}},
@@ -54,7 +56,9 @@ func (rt *Runtime) logDenied(profile string) mcp.Middleware {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if r, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && r.Params != nil {
 				if t, exists := rt.Tools[r.Params.Name]; exists && !t.Cfg.allows(profile) {
-					rt.Log.ToolDenied(callerFrom(ctx).Agent, profile, t.Cfg.Name)
+					agent := callerFrom(ctx).Agent
+					rt.Metrics.RecordDenied(t.Cfg.Name, agent)
+					rt.Log.ToolDenied(agent, profile, t.Cfg.Name)
 				}
 			}
 			return next(ctx, method, req)
@@ -89,6 +93,9 @@ func (rt *Runtime) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	if rt.metricsToken != "" {
+		mux.HandleFunc("/metrics", rt.metricsHandler)
+	}
 	if rt.oauth != nil {
 		mux.HandleFunc("/oauth/token", rt.oauth.handleToken(rt))
 		if rt.oauth.authCodeEnabled() {
@@ -122,6 +129,7 @@ func (rt *Runtime) auth(next http.Handler) http.Handler {
 			}
 		}
 		if !ok {
+			rt.Metrics.RecordAuthRejected(r.URL.Path)
 			rt.Log.AuthRejected(r)
 			challenge := "Bearer"
 			if rt.oauth != nil {

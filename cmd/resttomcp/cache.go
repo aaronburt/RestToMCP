@@ -93,3 +93,9 @@ func cacheKey(params map[string]any, headerSecrets []string) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+func (c *responseCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}

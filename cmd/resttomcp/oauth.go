@@ -143,6 +143,12 @@ func (s *oauthStore) lookup(tok string) (Caller, bool) {
 	return v.caller, true
 }
 
+func (s *oauthStore) tokenCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.tokens)
+}
+
 func oauthError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -176,6 +182,7 @@ func (s *oauthStore) handleToken(rt *Runtime) http.HandlerFunc {
 		}
 		c, ok := s.authenticate(id, secret)
 		if !ok {
+			rt.Metrics.RecordAuthRejected(r.URL.Path)
 			rt.Log.AuthRejected(r)
 			oauthError(w, http.StatusUnauthorized, "invalid_client")
 			return

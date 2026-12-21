@@ -66,6 +66,35 @@
             }
           ]
         },
+        "metrics_token": {
+          "type": "object",
+          "description": "Optional dedicated bearer token that enables the Prometheus `/metrics` endpoint (off by default). Scrapers must send `Authorization: Bearer <token>`. Set exactly one of env or file.",
+          "additionalProperties": false,
+          "properties": {
+            "env": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of an environment variable holding the value. The server fails to start if it is unset or empty."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of a file holding the value (for example a Docker secret). Surrounding whitespace is trimmed."
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "env"
+              ]
+            },
+            {
+              "required": [
+                "file"
+              ]
+            }
+          ]
+        },
         "unsafe_no_auth": {
           "type": "boolean",
           "default": false,
