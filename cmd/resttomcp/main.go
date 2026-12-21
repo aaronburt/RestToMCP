@@ -27,8 +27,11 @@ const usage = `usage:
   resttomcp serve [--config tools.yaml] [--listen addr]
   resttomcp check [--config tools.yaml] [--tool name [--args '{"key":"value"}']]
   resttomcp keygen
-  resttomcp encrypt [--config tools.yaml] [--out tools.enc] [--version N]
+  resttomcp encrypt [--config tools.yaml] [--out tools.enc] [--key-file tools.key] [--version N]
   resttomcp decrypt [--config tools.enc]
+
+encrypt needs a key: it uses RESTTOMCP_SERVERLESS_KEY if set, else reads
+--key-file, and if that file is missing it makes a new key and saves it there.
 
 --config may also be an https URL or a .enc file holding a config made with
 encrypt. The server then needs RESTTOMCP_SERVERLESS_KEY, polls for newer
@@ -49,6 +52,7 @@ func main() {
 	out := fs.String("out", "tools.enc", "encrypt: where to write the encrypted config")
 	tool := fs.String("tool", "", "check: dry run this tool, showing the request it would send")
 	toolArgs := fs.String("args", "", "check: JSON object of arguments for --tool")
+	keyFile := fs.String("key-file", "tools.key", "encrypt: key file used when "+envKey+" is not set; created with a new key if missing")
 	ver := fs.Uint64("version", 0, "encrypt: version to publish as (default: the current time, so it only grows)")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() > 0 {
@@ -61,7 +65,7 @@ func main() {
 		fatal(runKeygen())
 		return
 	case "encrypt":
-		fatal(runEncrypt(*path, *out, *ver, os.Getenv))
+		fatal(runEncrypt(*path, *out, *keyFile, *ver, os.Getenv))
 		return
 	case "decrypt":
 		fatal(runDecrypt(*path, os.Getenv))
