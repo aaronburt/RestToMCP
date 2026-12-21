@@ -246,6 +246,12 @@
             "1h"
           ],
           "description": "How long to cache successful responses for each tool. A Go duration such as 30s or 5m. 0s or unset disables caching. In memory only (max 512 entries per tool); resets on restart."
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "How many times to retry GET tools on transient errors (HTTP 429, 502, 503, 504 or network errors). Honors Retry-After (capped at 5s). 0 or unset disables retries. Ignored on non-GET tools."
         }
       }
     },
@@ -371,6 +377,11 @@
               "0s"
             ],
             "description": "Overrides defaults.cache_ttl for this tool. How long to cache successful responses in memory (max 512 entries per tool). Set to 0s to opt out of a non-zero default. Resets on restart."
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Overrides defaults.retries for this tool. Number of retries on transient GET errors (HTTP 429, 502, 503, 504 or network errors), honoring Retry-After (capped at 5s). Set to 0 to opt out of a non-zero default."
           },
           "params": {
             "type": "object",

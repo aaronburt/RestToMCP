@@ -226,6 +226,10 @@ tools:
 
 An agent's limits are checked together with the tool's, and a call turned away by either uses up neither, so one noisy agent can't drain a tool's budget for everyone else. Incoming MCP requests are capped at 1 MiB.
 
+## Retries
+
+Retries are off by default (`0`). Set `retries: N` under `defaults` or per tool to retry `GET` requests up to `N` times on HTTP `429`/`502`/`503`/`504` or network errors, honoring `Retry-After` (capped at `5s`) with exponential backoff (`200ms` base) within the tool's `timeout`. Set `retries: 0` on a tool to opt out of a non-zero default. Explicit `retries > 0` is rejected on non-`GET` tools (`defaults.retries` is ignored on them).
+
 ## Caching
 
 To save quota on free or rate-limited APIs, set `cache_ttl` (a Go duration such as `30s`, `5m`, or `1h`) under `defaults` or on individual tools. Caching is off by default (`0s`); set `cache_ttl: 0s` on a tool to opt out of a non-zero default.
