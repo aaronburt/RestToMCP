@@ -263,7 +263,22 @@ To save quota on free or rate-limited APIs, set `cache_ttl` (a Go duration such 
 
 [`examples/full.yaml`](examples/full.yaml) uses every option. Tests keep the schema in step with the code: they validate all examples against it and fail if the config gains a key the schema doesn't list.
 
-Run `./resttomcp check` to validate a config. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
+Run `./resttomcp check` to validate a config. It lists each tool with the request it calls and its input schema.
+
+To see exactly what a tool would send for a given set of arguments, without calling the API, dry-run it:
+
+```sh
+./resttomcp check --tool weather --args '{"town": "New York"}'
+```
+
+```text
+dry run of tool weather (nothing was sent)
+  GET https://api.example.com/w/New%20York?k={{ secrets.K }}
+  Accept: application/json, text/plain
+  ...
+```
+
+The arguments go through the same validation as a real call, so a missing or invalid one is reported. Secrets are never printed; they show as `{{ secrets.NAME }}`, and so does a secret the MCP client supplies in a header. `check` still needs the environment variables and files your secrets point at, so it also confirms they exist. [`default_config.yaml`](cmd/resttomcp/default_config.yaml) has more examples, including a POST.
 
 The starter tools call free public APIs. Open-Meteo (`weather`, `find_place`) is for [non-commercial use only](https://open-meteo.com/en/terms).
 
